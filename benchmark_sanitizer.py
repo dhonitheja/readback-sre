@@ -36,3 +36,24 @@ def project_metrics(raw):
         timestamp=times.setdefault(row["timestamp"],"time_"+str(len(times)+1))
         observations.append({"series":alias,"timestamp":timestamp,"value":value,"unit":row["unit"]})
     return observations,{"series":series,"timestamps":times}
+
+
+def project_kubernetes(raw):
+    """Project text captures only; mapping must stay local."""
+    import json
+    from secure_gateway import project_with_mapping
+    if not isinstance(raw,str) or len(raw)>2_000_000:
+        raise ValueError("Invalid Kubernetes input size")
+    document=json.loads(raw)
+    if not isinstance(document,dict) or len(document)>1000:
+        raise ValueError("Unsupported Kubernetes capture")
+    if any(not isinstance(k,str) or not isinstance(v,str) for k,v in document.items()):
+        raise ValueError("Unsupported Kubernetes capture entries")
+    # Only known text commands; exclude YAML, describe and arbitrary commands.
+    import re
+    allowed=re.compile(r"kubectl get pods(?: -n [a-z0-9][a-z0-9.-]{0,252})?(?: -o wide)?")
+    selected={k:v for k,v in document.items() if allowed.fullmatch(k)}
+    projection,mapping=project_with_mapping(selected)
+    if len(projection["observations"])>10000:
+        raise ValueError("Too many Kubernetes observations")
+    return projection,mapping
