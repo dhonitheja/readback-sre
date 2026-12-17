@@ -20,6 +20,8 @@ class TrustedEvidenceTests(unittest.TestCase):
         env=patch.dict(os.environ,{"READBACK_TRUSTED_PROJECTION":str(self.path),
                                    "READBACK_TRUSTED_SHA256":self.digest})
         env.start()
+        os.environ.pop("READBACK_TRUSTED_CAPTURED_AT",None)
+        os.environ.pop("READBACK_TRUSTED_MAX_AGE_SECONDS",None)
         self.addCleanup(env.stop)
         self.client=TestClient(app,base_url="http://127.0.0.1:8767")
         self.headers={"Authorization":"Bearer "+TOKEN}
@@ -69,4 +71,12 @@ class TrustedEvidenceTests(unittest.TestCase):
 
     def test_relative_path(self):
         with patch.dict(os.environ,{"READBACK_TRUSTED_PROJECTION":"projection.json"}):
+            self.assertEqual(self.post().status_code,503)
+
+    def test_stale_capture(self):
+        with patch.dict(os.environ,{"READBACK_TRUSTED_CAPTURED_AT":"1","READBACK_TRUSTED_MAX_AGE_SECONDS":"300"}):
+            self.assertEqual(self.post().status_code,503)
+
+    def test_incomplete_freshness(self):
+        with patch.dict(os.environ,{"READBACK_TRUSTED_MAX_AGE_SECONDS":"300"}):
             self.assertEqual(self.post().status_code,503)
