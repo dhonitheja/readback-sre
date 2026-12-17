@@ -7,7 +7,6 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from verification_api import app, TOKEN
 from verification_console import history
-from incident_report import extract
 from readback_mcp import verify_incident_report
 
 RESOURCE = dict(kind="Pod", namespace="demo", name="demo-api-123", uid="current-uid")

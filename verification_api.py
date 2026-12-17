@@ -1,6 +1,6 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
-from incident_report import verify_report
+from live_report_verifier import verify_report
 from verification_console import HTML, history
 from fastapi.responses import HTMLResponse, RedirectResponse
 import sqlite3
