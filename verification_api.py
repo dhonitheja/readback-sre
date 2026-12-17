@@ -1,5 +1,6 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
+from kubernetes_logs import verify_log_claim
 from prometheus_evidence import verify_metric
 import subprocess
 from starlette.concurrency import run_in_threadpool
@@ -16,6 +17,7 @@ from trusted_evidence import retrieve
 app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
 
+@app.post("/v1/verify/live/logs")
 @app.post("/v1/verify/live/metric")
 @app.post("/v1/verify/live/named")
 @app.post("/v1/verify/live")
@@ -35,16 +37,24 @@ async def verify(request: Request):
             raise HTTPException(413,"Request too large")
     try:
         doc=loads(body)
+        logs=request.url.path=="/v1/verify/live/logs"
         metric=request.url.path=="/v1/verify/live/metric"
         named=request.url.path=="/v1/verify/live/named"
         live=request.url.path=="/v1/verify/live"
         trusted=request.url.path=="/v1/verify/trusted"
         capture=None
-        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted or live or named or metric else {"projection","claims"}):
+        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted or live or named or metric or logs else {"projection","claims"}):
             raise ValueError()
         claims=doc["claims"]
         if not isinstance(claims,list) or not 1<=len(claims)<=50:
             raise ValueError()
+        if logs:
+            if len(claims)!=1:
+                raise ValueError("One log claim required")
+            try:
+                return await run_in_threadpool(verify_log_claim,claims[0])
+            except RuntimeError:
+                raise HTTPException(503,"Log evidence unavailable") from None
         if metric:
             if len(claims)!=1:
                 raise ValueError("One metric claim required")
