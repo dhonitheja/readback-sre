@@ -12,8 +12,20 @@ def run():
         root = Path(tmp)
         raw = root / "source" / "raw_data"
         raw.mkdir(parents=True)
+        def resource(kind, name, uid, **metadata):
+            return {"kind": kind, "metadata": {"namespace": "demo", "name": name, "uid": uid, **metadata}}
+        def owner(kind, name, uid):
+            return [{"kind": kind, "name": name, "uid": uid, "controller": True}]
+        svc = resource("Service", "svc", "s1")
+        svc["spec"] = {"selector": {"app": "api"}}
+        items = [svc, resource("Deployment", "deploy", "d1"),
+                 resource("ReplicaSet", "rs", "r1", ownerReferences=owner("Deployment", "deploy", "d1")),
+                 resource("Pod", "api", "p1", labels={"app": "api"}, ownerReferences=owner("ReplicaSet", "rs", "r1")),
+                 resource("Pod", "other", "p2", labels={"app": "other"}, ownerReferences=owner("ReplicaSet", "rs", "wrong"))]
         (raw / "k8s_states.json").write_text(json.dumps({
-            "kubectl get pods -n demo": "NAME READY STATUS RESTARTS AGE\napi 1/1 Running 0 5m"
+            "kubectl get pods -n demo": "NAME READY STATUS RESTARTS AGE\napi 1/1 Running 0 5m",
+            "kubectl get pods -n demo -o wide": "NAME READY STATUS RESTARTS AGE\napi 1/1 Pending 0 5m",
+            "kubectl get services,deployments,replicasets,pods -n demo -o yaml": json.dumps({"kind": "List", "items": items})
         }), encoding="utf-8")
         (raw / "logs.json").write_text(json.dumps({"demo/api": "no request timeout observed"}), encoding="utf-8")
         (raw / "alert.json").write_text("{}", encoding="utf-8")
@@ -29,6 +41,14 @@ def run():
             (Claim("demo","MetricSeries","cpu","sample_equals","80 percent",time_scope="t3"), "INSUFFICIENT_TELEMETRY"),
             (Claim("demo","MetricSeries","cpu","sample_equals","80 bytes",time_scope="t1"), "INSUFFICIENT_TELEMETRY"),
             (Claim("demo","Pod","api","display_status","Running",time_scope="before_capture"), "INSUFFICIENT_TELEMETRY"),
+            (Claim("demo","Service","svc","selects_pod","api"), "VERIFIED"),
+            (Claim("demo","Service","svc","selects_pod","other"), "CONTRADICTED"),
+            (Claim("demo","Service","svc","selects_pod","missing"), "INSUFFICIENT_TELEMETRY"),
+            (Claim("demo","Deployment","deploy","owns_pod","api"), "VERIFIED"),
+            (Claim("demo","Deployment","deploy","owns_pod","other"), "INSUFFICIENT_TELEMETRY"),
+            (Claim("demo","Deployment","deploy","owns_pod","missing"), "INSUFFICIENT_TELEMETRY"),
+            (Claim("demo","Pod","api","display_status","Running"), "INSUFFICIENT_TELEMETRY"),
+            (Claim("demo","Pod","api","root_cause","network failure"), "UNSUPPORTED"),
         ]
         results = evaluate(case, [c for c, _ in controls])
         rows = []
