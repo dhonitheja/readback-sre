@@ -1,5 +1,6 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
+from prometheus_evidence import verify_metric
 import subprocess
 from starlette.concurrency import run_in_threadpool
 from live_evidence import retrieve_live, verify_live_named
@@ -15,6 +16,7 @@ from trusted_evidence import retrieve
 app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
 
+@app.post("/v1/verify/live/metric")
 @app.post("/v1/verify/live/named")
 @app.post("/v1/verify/live")
 @app.post("/v1/verify/trusted")
@@ -33,15 +35,23 @@ async def verify(request: Request):
             raise HTTPException(413,"Request too large")
     try:
         doc=loads(body)
+        metric=request.url.path=="/v1/verify/live/metric"
         named=request.url.path=="/v1/verify/live/named"
         live=request.url.path=="/v1/verify/live"
         trusted=request.url.path=="/v1/verify/trusted"
         capture=None
-        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted or live or named else {"projection","claims"}):
+        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted or live or named or metric else {"projection","claims"}):
             raise ValueError()
         claims=doc["claims"]
         if not isinstance(claims,list) or not 1<=len(claims)<=50:
             raise ValueError()
+        if metric:
+            if len(claims)!=1:
+                raise ValueError("One metric claim required")
+            try:
+                return await run_in_threadpool(verify_metric,claims[0])
+            except RuntimeError:
+                raise HTTPException(503,"Metric evidence unavailable") from None
         if named:
             try:
                 return await run_in_threadpool(verify_live_named,claims)
@@ -75,5 +85,6 @@ async def verify(request: Request):
 
 if __name__=="__main__":
     import uvicorn
-    print("Local verification bearer token:",TOKEN)
+    if not os.environ.get("READBACK_API_TOKEN"):
+        raise SystemExit("Set READBACK_API_TOKEN before starting the API")
     uvicorn.run(app,host="127.0.0.1",port=8767)
