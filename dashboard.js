@@ -228,3 +228,28 @@ el('syntheticfiles').onchange=async()=>{
  const download=add('button','Export comparison summary');download.onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({scope:'untrusted imported synthetic results; not independent validation',summary},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='readback-synthetic-summary.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
  }catch(e){if(generation===syntheticGeneration)box.textContent='Import failed: '+e.message;}
 };
+
+function chatBubble(role,message){const n=document.createElement('div');n.className='bubble '+role;n.textContent=message;el('chatlog').append(n);while(el('chatlog').children.length>40)el('chatlog').firstChild.remove();el('chatlog').scrollTop=el('chatlog').scrollHeight;return n;}
+let chatting=false;
+async function chatSend(message){
+ if(chatting||!message.trim())return;
+ chatting=true;el('chatsend').disabled=true;
+ const i=el('case').value;chatBubble('user',message);const reply=chatBubble('assistant','Case '+i+' · Checking local evidence…');
+ try{
+ const q=message.toLowerCase();
+ if(!/summary|summarize|finding|verified|check|recommend|root cause|incident|evidence/.test(q)){reply.textContent='I can summarize the selected incident, list verified findings, suggest investigation checks, or explain root-cause limitations. Arbitrary AI questions are not supported in this local mode.';return;}
+ const d=await request('/api/cases/'+i+'/grounded',{method:'POST',headers:{'Content-Type':'application/json'},body:'null'});
+ const g=d.grounded_report;
+ const findings=g.findings.map(f=>'- '+f.text).join('\n')||'No verified findings available.';
+ const checks=d.recommended_checks.map(c=>'- '+c.recommended_check).join('\n')||'No suggested checks available.';
+ let answer='Case '+i+' · Local evidence\n\n';
+ if(q.includes('root cause'))answer+='Root cause is not established by the available captures. The following observations are not proof of causation.\n'+findings;
+ else if(/check|recommend/.test(q))answer+='Suggested checks (not executed):\n'+checks;
+ else if(/finding|verified|evidence/.test(q))answer+='Verified projected signals: '+g.verified_count+'/'+g.available_count+'\n'+findings;
+ else answer+='Verified projected signals: '+g.verified_count+'/'+g.available_count+'\n'+findings+'\n\nSuggested checks:\n'+checks;
+ reply.textContent=answer+'\n\nScope: deterministic evidence review; independent accuracy and root cause not established.';
+ }catch(e){reply.textContent='Case '+i+' · Evidence unavailable. '+e.message;}
+ finally{chatting=false;el('chatsend').disabled=false;el('chatlog').scrollTop=el('chatlog').scrollHeight;}
+}
+el('chatform').onsubmit=e=>{e.preventDefault();const input=el('chatinput');if(!chatting){const value=input.value;input.value='';chatSend(value);}};
+document.querySelectorAll('[data-chat]').forEach(b=>b.onclick=()=>chatSend(b.dataset.chat));
