@@ -3,6 +3,7 @@
 !tests/
 !tests/**/*.py
 !dashboard.html
+!verification_console.html
 !dashboard.js
 !dashboard.css
 !requirements-test.txt
