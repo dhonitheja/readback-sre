@@ -1,5 +1,6 @@
 """Loopback-only development dashboard; no external model calls."""
 import json
+import os
 import secrets
 import threading
 import hmac
@@ -13,7 +14,7 @@ from incident_report import write_report
 
 app=FastAPI(title="Readback SRE local pilot",docs_url=None,redoc_url=None,openapi_url=None)
 ROOT=Path(__file__).resolve().parent
-DATA=ROOT/"data"
+DATA=Path(os.environ.get("READBACK_DATA_ROOT",str(ROOT/"data"))).expanduser().resolve()
 SESSION_TOKEN=secrets.token_urlsafe(32)
 RUN_LOCK=threading.Lock()
 
