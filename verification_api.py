@@ -2,7 +2,7 @@
 import hashlib
 import subprocess
 from starlette.concurrency import run_in_threadpool
-from live_evidence import retrieve_live
+from live_evidence import retrieve_live, verify_live_named
 import json
 from strict_json import loads
 import os
@@ -15,6 +15,7 @@ from trusted_evidence import retrieve
 app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
 
+@app.post("/v1/verify/live/named")
 @app.post("/v1/verify/live")
 @app.post("/v1/verify/trusted")
 @app.post("/v1/verify")
@@ -32,14 +33,20 @@ async def verify(request: Request):
             raise HTTPException(413,"Request too large")
     try:
         doc=loads(body)
+        named=request.url.path=="/v1/verify/live/named"
         live=request.url.path=="/v1/verify/live"
         trusted=request.url.path=="/v1/verify/trusted"
         capture=None
-        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted or live else {"projection","claims"}):
+        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted or live or named else {"projection","claims"}):
             raise ValueError()
         claims=doc["claims"]
         if not isinstance(claims,list) or not 1<=len(claims)<=50:
             raise ValueError()
+        if named:
+            try:
+                return await run_in_threadpool(verify_live_named,claims)
+            except (OSError,RuntimeError,subprocess.SubprocessError):
+                raise HTTPException(503,"Live evidence unavailable") from None
         if live:
             try:
                 payload,digest,started,finished=await run_in_threadpool(retrieve_live)
