@@ -1,7 +1,7 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
 from verification_console import HTML, history
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 import sqlite3
 import time
 from verification_audit import record_result
@@ -21,6 +21,12 @@ from trusted_evidence import retrieve
 
 app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
+
+@app.get("/")
+async def root(request: Request):
+    if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
+        raise HTTPException(403,"Invalid host")
+    return RedirectResponse("/console",headers={"Cache-Control":"no-store"})
 
 @app.get("/console")
 async def console(request: Request):
