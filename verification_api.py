@@ -1,5 +1,8 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
+import subprocess
+from starlette.concurrency import run_in_threadpool
+from live_evidence import retrieve_live
 import json
 from strict_json import loads
 import os
@@ -12,6 +15,7 @@ from trusted_evidence import retrieve
 app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
 
+@app.post("/v1/verify/live")
 @app.post("/v1/verify/trusted")
 @app.post("/v1/verify")
 async def verify(request: Request):
@@ -28,13 +32,21 @@ async def verify(request: Request):
             raise HTTPException(413,"Request too large")
     try:
         doc=loads(body)
+        live=request.url.path=="/v1/verify/live"
         trusted=request.url.path=="/v1/verify/trusted"
-        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted else {"projection","claims"}):
+        capture=None
+        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted or live else {"projection","claims"}):
             raise ValueError()
         claims=doc["claims"]
         if not isinstance(claims,list) or not 1<=len(claims)<=50:
             raise ValueError()
-        if trusted:
+        if live:
+            try:
+                payload,digest,started,finished=await run_in_threadpool(retrieve_live)
+                capture={"started_unix":started,"finished_unix":finished}
+            except (OSError,RuntimeError,ValueError,subprocess.SubprocessError):
+                raise HTTPException(503,"Live evidence unavailable") from None
+        elif trusted:
             try:
                 payload,digest=retrieve()
             except (OSError,RuntimeError,ValueError):
@@ -49,7 +61,7 @@ async def verify(request: Request):
             results.append({"claim_index":index,"verdict":result["deterministic"],
                             "evidence_input_sha256":result["input_sha256"],
                             "comparator_seconds":result["deterministic_seconds"]})
-        return {"scope":"operator-pinned snapshot; freshness and original capture authenticity not established" if trusted else "caller-supplied restricted evidence; authenticity not independently established",
+        return {**({"capture":capture} if live else {}),"scope":"fresh operator-configured Kubernetes capture; separate list calls not atomic" if live else "operator-pinned snapshot; freshness and original capture authenticity not established" if trusted else "caller-supplied restricted evidence; authenticity not independently established",
                 "projection_sha256":digest,"results":results}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         raise HTTPException(422,"Invalid claim or evidence") from None
