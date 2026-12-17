@@ -1,0 +1,52 @@
+"""Local MCP adapter. No Kubernetes credentials or arbitrary URLs required."""
+import os
+import json
+import http.client
+from resource_identity import validate_named
+
+def verify_claim(claim):
+    validate_named(claim)
+    token=os.environ.get("READBACK_API_TOKEN")
+    if not token:
+        raise RuntimeError("Verification API token not configured")
+    conn=http.client.HTTPConnection("127.0.0.1",8767,timeout=65)
+    try:
+        conn.request("POST","/v1/verify/live/named",
+                     body=json.dumps({"claims":[claim]},allow_nan=False),
+                     headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+        response=conn.getresponse()
+        raw=response.read(65537)
+        if response.status!=200 or len(raw)>65536:
+            raise RuntimeError("Verification API unavailable or rejected claim")
+        return json.loads(raw)
+    except (OSError,http.client.HTTPException,ValueError):
+        raise RuntimeError("Verification API unavailable") from None
+    finally:
+        conn.close()
+
+def verify_pod(namespace: str, name: str, predicate: str, expected: str | int, uid: str | None = None) -> dict:
+    """Verify current pod phase or regular-container restart count. Supply UID to bind the instance."""
+    resource={"namespace":namespace,"kind":"Pod","name":name}
+    if uid is not None:
+        resource["uid"]=uid
+    return verify_claim({"source":"kubernetes","resource":resource,"predicate":predicate,"expected":expected})
+
+def verify_controller(namespace: str, child_kind: str, child_name: str, parent_kind: str, parent_name: str, child_uid: str | None = None, parent_uid: str | None = None) -> dict:
+    """Verify direct Pod-to-ReplicaSet or ReplicaSet-to-Deployment controller ownership."""
+    child={"namespace":namespace,"kind":child_kind,"name":child_name}
+    parent={"namespace":namespace,"kind":parent_kind,"name":parent_name}
+    if child_uid is not None:
+        child["uid"]=child_uid
+    if parent_uid is not None:
+        parent["uid"]=parent_uid
+    return verify_claim({"source":"ownership","resource":child,"predicate":"controller_parent","expected":parent})
+
+def main():
+    from mcp.server.fastmcp import FastMCP
+    server=FastMCP("Readback SRE")
+    server.tool()(verify_pod)
+    server.tool()(verify_controller)
+    server.run(transport="stdio")
+
+if __name__=="__main__":
+    main()
