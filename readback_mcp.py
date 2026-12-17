@@ -6,12 +6,15 @@ from resource_identity import validate_named
 
 def verify_claim(claim):
     validate_named(claim)
+    return _request(claim,"/v1/verify/live/named")
+
+def _request(claim,path):
     token=os.environ.get("READBACK_API_TOKEN")
     if not token:
         raise RuntimeError("Verification API token not configured")
     conn=http.client.HTTPConnection("127.0.0.1",8767,timeout=65)
     try:
-        conn.request("POST","/v1/verify/live/named",
+        conn.request("POST",path,
                      body=json.dumps({"claims":[claim]},allow_nan=False),
                      headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
         response=conn.getresponse()
@@ -41,11 +44,16 @@ def verify_controller(namespace: str, child_kind: str, child_name: str, parent_k
         parent["uid"]=parent_uid
     return verify_claim({"source":"ownership","resource":child,"predicate":"controller_parent","expected":parent})
 
+def verify_metric_sample(namespace: str, pod: str, container: str, metric: str, timestamp: float, unit: str, expected: float) -> dict:
+    """Verify an exact historical Prometheus sample, not a threshold or inferred rate."""
+    return _request({"namespace":namespace,"pod":pod,"container":container,"metric":metric,"timestamp":timestamp,"unit":unit,"expected":expected},"/v1/verify/live/metric")
+
 def main():
     from mcp.server.fastmcp import FastMCP
     server=FastMCP("Readback SRE")
     server.tool()(verify_pod)
     server.tool()(verify_controller)
+    server.tool()(verify_metric_sample)
     server.run(transport="stdio")
 
 if __name__=="__main__":
