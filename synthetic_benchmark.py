@@ -7,7 +7,7 @@ from claims import Claim
 from sandbox import stage
 from report import evaluate
 
-def run():
+def run(include_evidence=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         raw = root / "source" / "raw_data"
@@ -50,14 +50,25 @@ def run():
             (Claim("demo","Pod","api","display_status","Running"), "INSUFFICIENT_TELEMETRY"),
             (Claim("demo","Pod","api","root_cause","network failure"), "UNSUPPORTED"),
         ]
-        results = evaluate(case, [c for c, _ in controls])
+        import time
+        results = []
+        timings = []
+        for c, _ in controls:
+            start = time.perf_counter()
+            results.extend(evaluate(case, [c]))
+            timings.append(time.perf_counter() - start)
         rows = []
         for i, (result, (_, expected)) in enumerate(zip(results, controls, strict=True), 1):
             actual = result["result"]["verdict"]
             rows.append({"id": f"synthetic-{i:03d}", "claim": result["claim"],
                          "expected": expected, "actual": actual, "passed": actual == expected})
-        return {"scope": "synthetic regression controls; author-defined expectations",
+        report = {"scope": "synthetic regression controls; author-defined expectations",
                 "total": len(rows), "passed": sum(r["passed"] for r in rows), "rows": rows}
+
+        if include_evidence:
+            report["evidence"] = {name: (case / name).read_text(encoding="utf-8") for name in ("k8s_states.json", "logs.json", "metrics.csv", "alert.json")}
+            report["timings"] = timings
+        return report
 
 def main():
     p = argparse.ArgumentParser()
