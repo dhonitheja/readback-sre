@@ -1,5 +1,6 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
+from incident_report import verify_report
 from verification_console import HTML, history
 from fastapi.responses import HTMLResponse, RedirectResponse
 import sqlite3
@@ -61,6 +62,7 @@ async def audit_history(request: Request):
     except (OSError,sqlite3.Error,ValueError,RuntimeError,KeyError,TypeError):
         raise HTTPException(503,"Audit unavailable or integrity check failed") from None
 
+@app.post("/v1/verify/live/report")
 @app.post("/v1/verify/live/logs")
 @app.post("/v1/verify/live/metric")
 @app.post("/v1/verify/live/named")
@@ -79,6 +81,15 @@ async def verify(request: Request):
     try:
         request_started=time.monotonic()
         doc=loads(body)
+        if request.url.path == "/v1/verify/live/report":
+            if not isinstance(doc, dict) or not isinstance(doc.get("resource"), dict) or doc["resource"].get("namespace") != os.environ.get("READBACK_LIVE_NAMESPACE"):
+                raise ValueError()
+            try:
+                report = await run_in_threadpool(verify_report, doc)
+                return await run_in_threadpool(record_result, request.url.path, [doc], report,
+                                               time.monotonic()-request_started)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                raise HTTPException(503, "Report evidence or audit unavailable") from None
         logs=request.url.path=="/v1/verify/live/logs"
         metric=request.url.path=="/v1/verify/live/metric"
         named=request.url.path=="/v1/verify/live/named"

@@ -21,7 +21,7 @@ def retrieve_live():
     finally:
         _lock.release()
 
-def verify_live_named(claims):
+def verify_live_named(claims, *, include_observed=False):
     from resource_identity import validate_named, verify_named
     keys=("KUBECTL","CONTEXT","NAMESPACE","KUBECONFIG")
     values=[os.environ.get("READBACK_LIVE_"+key) for key in keys]
@@ -35,7 +35,7 @@ def verify_live_named(claims):
         raise RuntimeError("Live collector busy")
     try:
         items,started,finished=collect(*values,structured_only=True)
-        digest,results=verify_named(items,claims,values[2])
+        digest,results=verify_named(items,claims,values[2],include_observed=include_observed)
         if not 0<=time.time()-started<=60:
             raise RuntimeError("Live capture expired")
         return {"scope":"structured Kubernetes capture; resource lists not atomic; restart counts cover regular containers only","capture":{"started_unix":started,"finished_unix":finished},"projection_sha256":digest,"results":results}

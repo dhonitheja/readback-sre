@@ -21,7 +21,7 @@ button,summary{cursor:pointer;font-weight:600}button:hover{border-color:#66e6c5}
 summary{color:#93c6ff}details{margin:10px 0}
 pre,textarea{font:13px/1.6 monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#09121e;padding:14px;border-radius:8px}
 pre{max-height:320px;overflow:auto}textarea{min-height:240px}
-.VERIFIED{color:#66e6c5}.CONTRADICTED{color:#ff9292}.INSUFFICIENT_TELEMETRY,.UNSUPPORTED,.LITERAL_PRESENT{color:#ffcd85}
+.VERIFIED{color:#66e6c5}.CONTRADICTED{color:#ff9292}.NOT_VERIFIABLE,.INSUFFICIENT_TELEMETRY,.UNSUPPORTED,.LITERAL_PRESENT{color:#ffcd85}
 #verdict{font-weight:700;overflow-wrap:anywhere;font-size:20px;margin:14px 0}
 .scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
 td,th{text-align:left;padding:10px 8px;border-bottom:1px solid #283649;vertical-align:top}
@@ -37,6 +37,24 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <small id="status" role="status">Audit history has not been loaded.</small>
 </section>
 <div id="stats"></div>
+<section id="incident">
+<h2>Verify an incident report</h2>
+<p>Paste a report about one pod. Readback checks current phase and regular-container restarts locally. Other statements stay visible for review.</p>
+<div class="row">
+<label>Report subject<select id="subject"><option value="">Load resources first</option></select></label>
+<label>Optional alias, e.g. API for “the API pod”<input id="alias" maxlength="63" autocomplete="off"></label>
+</div>
+<small id="binding">Select a pod to bind its UID.</small>
+<label>Incident report<textarea id="report" style="min-height:110px" maxlength="12000" spellcheck="false" autocomplete="off" placeholder="The pod is running, restarted five times, and the database caused the outage."></textarea></label>
+<div class="row"><button class="primary" id="checkReport">Verify report</button><button id="example">Use example</button><button id="erase">Clear report</button></div>
+<p role="status" id="reportStatus"></p>
+<div id="analysis" hidden>
+<h2>Corrected report</h2><pre id="corrected"></pre>
+<div class="scroll"><table><thead><tr><th>#</th><th>Report statement</th><th>Verdict</th><th>Evidence or limitation</th></tr></thead><tbody id="claims"></tbody></table></div>
+<details><summary>Evidence hashes and audit receipt</summary><pre id="reportReceipt"></pre></details>
+<button id="download">Download corrected report</button>
+</div>
+</section>
 <div class="grid"><section><h2>Verify a claim</h2>
 <label>Claim type<select id="source">
 <option value="phase">Pod phase</option><option value="pod_restart_count">Pod restart count</option>
@@ -52,7 +70,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <div id="verdict" aria-live="polite"></div><p id="scope">Submit a claim to see its verdict and evidence hashes.</p>
 <details id="receipt" hidden><summary>Capture and audit receipt</summary><pre id="result"></pre></details>
 <hr style="border:1px solid #283649;margin:24px 0">
-<h2>Claude &amp; Gemini</h2>
+<h2>MCP client preview</h2>
 <p>Review the guided claim before sharing it with an MCP client. The prompt includes resource identifiers. Nothing is sent automatically.</p>
 <details><summary>Preview MCP prompt</summary><pre id="prompt"></pre></details>
 </section></div>
@@ -203,8 +221,9 @@ async function refresh(){
   }catch(e){$("status").textContent="Audit unavailable. "+e.message}
 }
 function clearSession(){
+  $("report").value="";$("alias").value="";
   inventory=[];records=[];$("fields").replaceChildren();$("claim").value="";$("filter").value="";
-  mode(false);fields();stats(null);$("status").textContent="Audit not loaded.";$("discovery").textContent="Resources not loaded.";
+  reportOptions();mode(false);fields();stats(null);$("status").textContent="Audit not loaded.";$("discovery").textContent="Resources not loaded.";
 }
 function action(id,fn){
   $(id).onclick=async()=>{
@@ -216,11 +235,72 @@ function action(id,fn){
     finally{controls.forEach(c=>c.disabled=false);busy=false}
   };
 }
+function resetReport(){
+  $("analysis").hidden=true;
+  $("claims").replaceChildren();
+  for(const id of ["reportStatus","corrected","reportReceipt"]) $(id).textContent="";
+}
+function reportTarget(){
+  resetReport();
+  const pod=selected("subject")?.resource;
+  $("binding").textContent=pod?"UID "+pod.uid+" · “The pod” and any alias above refer to this instance.":"Select a pod to bind its UID.";
+}
+function reportOptions(){
+  $("subject").replaceChildren();
+  $("subject").add(new Option("Select a pod",""));
+  inventory.forEach(({resource:r},i)=>{
+    if(r.kind==="Pod") $("subject").add(new Option(r.namespace+" / "+r.name,i));
+  });
+  reportTarget();
+}
+$("subject").onchange=()=>{$("alias").value="";reportTarget()};
+$("alias").oninput=resetReport;
+$("report").oninput=resetReport;
+$("erase").onclick=()=>{$("report").value="";$("alias").value="";resetReport()};
+$("example").onclick=()=>{
+  if($("report").value && !confirm("Replace the current text with an example?"))return;
+  $("report").value="The pod is running, restarted five times, and the database caused the outage.";
+  resetReport();
+};
+action("checkReport",async()=>{
+  resetReport();
+  const resource=selected("subject")?.resource,report=$("report").value.trim(),alias=$("alias").value.trim();
+  const status=$("reportStatus");
+  if(!resource||!report){status.textContent="Select a pod and enter a report.";return}
+  status.textContent="Checking report…";
+  try{
+    const data=await request("/v1/verify/live/report",JSON.stringify({resource,report,alias}));
+    const lines=[data.corrected_report,"",data.scope];
+    if(data.capture) lines.push("Capture time (UTC) "+new Date(data.capture.started_unix*1000).toISOString());
+    if(data.audit) lines.push("Audit ID "+data.audit.id,"Audit SHA-256 "+data.audit.sha256);
+    else lines.push("No audit receipt. Auditing is disabled.");
+    $("corrected").textContent=lines.join("\n");
+    const counts={};
+    for(const r of data.results){
+      counts[r.verdict]=(counts[r.verdict]||0)+1;
+      const tr=add($("claims"),"tr","");
+      add(tr,"td",r.claim_index+1);add(tr,"td",r.text);add(tr,"td",r.verdict,r.verdict);
+      const reason={cause_not_established:"No causal evidence",outside_supported_language:"Outside supported wording",
+                    identity_unresolved:"Pod identity unresolved"}[r.reason];
+      add(tr,"td",r.observed!==undefined?"Observed "+r.observed:reason||"Missing or incomplete observation");
+    }
+    status.textContent=Object.entries(counts).map(([v,n])=>n+" "+v.toLowerCase().replaceAll("_"," ")).join(" · ");
+    $("reportReceipt").textContent=JSON.stringify({...data,results:data.results.map(({text,...row})=>row)},null,2);
+    $("analysis").hidden=false;
+    await refresh();
+  }catch(e){resetReport();status.textContent="Report unavailable. "+e.message}
+});
+$("download").onclick=()=>{
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([$("corrected").textContent],{type:"text/plain;charset=utf-8"}));
+  link.download="readback-corrected-report.txt";link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
 action("connect",async()=>{
   clearSession();$("discovery").textContent="Discovering resources…";
   try{
     const data=await request("/v1/resources");
-    inventory=data.resources;fields();
+    inventory=data.resources;fields();reportOptions();
     $("discovery").textContent=data.namespace+" · "+inventory.length+" resources · "+new Date(data.finished_unix*1000).toLocaleString();
   }catch(e){$("discovery").textContent=e.message+" Check the reader configuration or use JSON."}
   await refresh();

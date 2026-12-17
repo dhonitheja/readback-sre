@@ -9,13 +9,16 @@ def verify_claim(claim):
     return _request(claim,"/v1/verify/live/named")
 
 def _request(claim,path):
+    return _post({"claims":[claim]}, path)
+
+def _post(payload, path):
     token=os.environ.get("READBACK_API_TOKEN")
     if not token:
         raise RuntimeError("Verification API token not configured")
     conn=http.client.HTTPConnection("127.0.0.1",8767,timeout=65)
     try:
         conn.request("POST",path,
-                     body=json.dumps({"claims":[claim]},allow_nan=False),
+                     body=json.dumps(payload,allow_nan=False),
                      headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
         response=conn.getresponse()
         raw=response.read(65537)
@@ -52,9 +55,21 @@ def verify_log_claim(namespace: str, pod: str, uid: str, container: str, indicat
     """Verify lexical indicator presence in bounded current-container logs; absence is inconclusive."""
     return _request({"namespace":namespace,"pod":pod,"uid":uid,"container":container,"indicator":indicator,"since_seconds":since_seconds},"/v1/verify/live/logs")
 
+def verify_incident_report(namespace: str, name: str, uid: str, report: str, alias: str = "") -> dict:
+    """Check current phase and restart assertions for one UID. Alias binds a phrase like 'API pod'."""
+    payload = {"resource": {"kind": "Pod", "namespace": namespace, "name": name, "uid": uid},
+               "report": report, "alias": alias}
+    result = _post(payload, "/v1/verify/live/report")
+    # Do not relay arbitrary report instructions in the tool response.
+    for row in result["results"]:
+        row.pop("text", None)
+    return result
+
+
 def main():
     from mcp.server.fastmcp import FastMCP
     server=FastMCP("Readback SRE")
+    server.tool()(verify_incident_report)
     server.tool()(verify_pod)
     server.tool()(verify_controller)
     server.tool()(verify_metric_sample)

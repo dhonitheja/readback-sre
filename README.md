@@ -18,7 +18,25 @@ kubectl --context kind-readback-sre -n readback-test port-forward svc/readback-p
 
 Open [the console](http://127.0.0.1:8767/console), paste the token, clear your clipboard and select **Load resources**. Choose a pod, verify its expected phase, then try a conflicting phase and inspect the two receipts. Refresh resources after a rollout. Prometheus requires an original sample timestamp in Unix seconds. Its label match does not bind a Kubernetes UID. Log checks cover only a bounded excerpt.
 
-## Claude and Gemini via MCP
+## Verify an incident report
+
+In the console, load resources, select **Report subject**, and paste text into **Verify an incident report**. Choose **Use example** for a local demo. An optional alias such as `API` explicitly maps “the API pod” to that selection. Readback never guesses a pod by substring. Check the displayed UID before submitting. The download contains the corrected findings, scope, capture time when available, and audit receipt when configured.
+
+The authenticated endpoint `POST /v1/verify/live/report` accepts this JSON shape. Replace the example name and UID with a pod returned by `GET /v1/resources`.
+
+```json
+{
+  "resource": {"namespace":"readback-test","kind":"Pod","name":"demo-api-123","uid":"current-uid"},
+  "alias": "API",
+  "report": "The API pod is running, restarted five times, and the database caused the outage."
+}
+```
+
+The matching MCP tool is `verify_incident_report(namespace, name, uid, report, alias="")`. It omits the original clause text from its response. The API returns that text for local review. The audit journal stores a request digest, verdicts and evidence references, without the report body. Raw text is processed locally by Readback. External MCP clients may already have access to the report you submit to them.
+
+This parser handles one pod per request, up to 12,000 characters and 50 clauses. Use direct current assertions like “The pod is Pending” and “The pod has 2 restarts”. For compound sentences, a following predicate can share the subject. Repeat the subject in new sentences. Use plain text, without thousands separators. It is a limited grammar and may split complex prose incorrectly. Review all extracted statements before relying on the corrected text. Only phase and total regular-container restarts are compared, using a single fresh capture. No capture is needed for unsupported-only reports. Unsupported wording and causal statements get `NOT_VERIFIABLE`. An unresolved UID or missing observation gets `INSUFFICIENT_TELEMETRY`. Claim numbers displayed in the report start at 1, while API indices start at 0.
+
+## MCP client setup
 
 For a client that supports local stdio, launch `readback_mcp.py` with an absolute Python path and the MCP Python package installed. Supply the same `READBACK_API_TOKEN` privately to the adapter process. Keep credentials out of chat, repository files and command arguments. The client must run on the same machine as the verification API.
 

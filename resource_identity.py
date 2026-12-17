@@ -34,7 +34,7 @@ def validate_named(claim):
     else:
         raise ValueError("Unsupported named predicate")
 
-def verify_named(items,claims,namespace):
+def verify_named(items,claims,namespace,*,include_observed=False):
     for claim in claims:
         validate_named(claim)
         if claim["resource"]["namespace"]!=namespace or (claim["source"]=="ownership" and claim["expected"]["namespace"]!=namespace):
@@ -87,4 +87,8 @@ def verify_named(items,claims,namespace):
             continue
         result=compare(payload,digest,{"source":c["source"],"entity":entity,"predicate":c["predicate"],"expected":expected},rule)
         results.append({"claim_index":index,"verdict":result["deterministic"],"evidence_input_sha256":result["input_sha256"],"comparator_seconds":result["deterministic_seconds"]})
+        if include_observed and c["source"] == "kubernetes" and result["deterministic"] in ("VERIFIED", "CONTRADICTED"):
+            values = {o["value"] for o in observations if o["entity"] == entity and o["predicate"] == c["predicate"]}
+            if len(values) == 1:
+                results[-1]["observed"] = values.pop()
     return digest,results
