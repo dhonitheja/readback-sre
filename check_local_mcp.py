@@ -9,7 +9,7 @@ import paired_mcp
 from verification_api import app, TOKEN
 
 
-async def check(providers=False):
+async def check(providers=False, selected=None):
     # Bind before starting the client so an occupied port never gets our token.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -29,7 +29,7 @@ async def check(providers=False):
                     return False
                 if server.started:
                     # Discovery uses synchronous HTTP. Keep the server loop free.
-                    return await asyncio.to_thread(asyncio.run, paired_mcp.run(TOKEN, providers, interactive=providers))
+                    return await asyncio.to_thread(asyncio.run, paired_mcp.run(TOKEN, providers, interactive=providers, selected=selected))
                 await asyncio.sleep(0.05)
             print("Temporary API startup timed out.")
             return False
@@ -41,9 +41,11 @@ async def check(providers=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--providers", action="store_true")
-    providers = parser.parse_args().providers
+    parser.add_argument("--provider", choices=tuple(paired_mcp.DEFAULT_PAIR))
+    args = parser.parse_args()
+    providers = args.providers or bool(args.provider)
     try:
-        passed = asyncio.run(check(providers))
+        passed = asyncio.run(check(providers, args.provider))
     except paired_mcp.DiscoveryError as error:
         print(error)
         return 1
@@ -56,7 +58,7 @@ def main():
     if providers and passed is None:
         return 2
     if providers:
-        print("Paired checks passed" if passed else "Paired checks did not complete successfully")
+        print("Provider checks passed" if passed else "Provider checks did not complete successfully")
     else:
         print("Local MCP checks: 3/3 passed" if passed else "Local MCP checks failed")
     return 0 if passed else 1

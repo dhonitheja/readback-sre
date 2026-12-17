@@ -139,3 +139,38 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             raw = json.dumps(call.args[1])
             for value in ("private-pod", "secret-uid", "sk-test", "b"*64):
                 self.assertNotIn(value, raw)
+
+    def test_openai_stop_with_exact_call(self):
+        args = {"target": "current", "expected": "Running"}
+        body = runner.begin("openai", args)
+        reply = openai_turn("openai", body)
+        choice = reply["choices"][0]
+        choice["finish_reason"] = "stop"
+        follow = runner.tool_turn("openai", body, reply, args)
+        final = follow({"verdict": "VERIFIED", "reference": "sample"})
+        self.assertTrue(final["response_format"]["json_schema"]["strict"])
+        self.assertNotIn("tools", final)
+        choice["message"]["tool_calls"] = []
+        with self.assertRaisesRegex(runner.ResponseError, "exactly one"):
+            runner.tool_turn("openai", body, reply, args)
+
+    def test_openai_truncated_and_malformed(self):
+        args = {"target": "current", "expected": "Running"}
+        body = runner.begin("openai", args)
+        reply = openai_turn("openai", body)
+        choice = reply["choices"][0]
+        choice["finish_reason"] = "length"
+        with self.assertRaisesRegex(runner.ResponseError, "length"):
+            runner.tool_turn("openai", body, reply, args)
+        choice["finish_reason"] = "stop"
+        choice["message"]["tool_calls"][0]["function"]["arguments"] = "private"
+        with self.assertRaisesRegex(runner.ResponseError, "arguments: invalid JSON") as err:
+            runner.tool_turn("openai", body, reply, args)
+        self.assertNotIn("private", str(err.exception))
+
+    def test_only_openai_key(self):
+        with patch.dict(runner.os.environ, {}, clear=True), patch("paired_mcp.sys.stdin.isatty", return_value=True), \
+                patch("paired_mcp.getpass.getpass", return_value="sk-test") as prompt, \
+                patch("builtins.input", return_value="SEND"):
+            self.assertEqual(list(runner.interactive_pair("openai")), ["openai"])
+            prompt.assert_called_once()

@@ -28,6 +28,8 @@ Choose **Preview MCP prompt** in the guided form. Review resource names and UIDs
 
 Stop the console with Ctrl+C and run `./deploy/start-console.ps1 -PythonPath $python -CheckProviders` in an interactive PowerShell terminal. Use `-AuditPath` to select your existing journal. The launcher runs the local checks before asking for the OpenAI and Anthropic API keys with hidden input. It uses OPENAI_API_KEY and ANTHROPIC_API_KEY if present. Prompted keys stay in the runner process. Never paste keys into chat or the dashboard.
 
+To repeat just one provider, add `-Provider openai` or `-Provider claude` to `-CheckProviders`. This asks for only the selected key and limits external requests to six. A failed exchange stops that provider's remaining cases. Skipped cases are reported separately.
+
 The defaults are gpt-4.1-mini and claude-haiku-5-5. Override them with OPENAI_MODEL and CLAUDE_MODEL if needed. Enter SEND to authorize up to twelve billable requests across both providers. Press Enter to cancel. A mistyped confirmation prompts again. Invalid key formats can be retried before any request is sent. Results include elapsed milliseconds and total tokens when both responses report usage. Each model must call the requested tool and return the exact verdict and random reference. Audit hashes stay local. This tests tool handling on three demo claims, without scoring general incident analysis.
 
 ## Paired MCP check

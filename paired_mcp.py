@@ -56,11 +56,13 @@ def read_provider_key(provider, variable):
     raise ProviderSetupError(f"{provider} key format check failed after three attempts.")
 
 
-def interactive_pair():
+def interactive_pair(selected=None):
     if not sys.stdin.isatty():
         raise ProviderSetupError("Use an interactive terminal for hidden input.")
     pair = {}
     for provider, (variable, model_var, default) in DEFAULT_PAIR.items():
+        if selected and provider != selected:
+            continue
         model = os.getenv(model_var) or default
         if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}", model):
             raise ProviderSetupError(f"Invalid model setting. Check {model_var}.")
@@ -68,8 +70,8 @@ def interactive_pair():
         if key is None:
             return None
         pair[provider] = (key, model)
-    print("Models:", pair["openai"][1], "and", pair["claude"][1])
-    print("Up to 12 billable requests. Shares demo aliases, phase claims, verdicts and random references.")
+    print("Models:", ", ".join(model for _, model in pair.values()))
+    print(f"Up to {2 * len(CASES) * len(pair)} billable requests. Shares demo aliases, phase claims, verdicts and random references.")
     while True:
         decision = input("Type SEND to proceed or Enter to cancel: ").strip()
         if decision == "SEND":
@@ -125,19 +127,59 @@ def begin(provider, args):
             "toolConfig": {"functionCallingConfig": {"mode": "ANY"}}}
 
 
+class ResponseError(ValueError):
+    """Fixed diagnostics only. Never interpolate raw provider content."""
+
+
+def openai_message(reply, stage):
+    choices = reply.get("choices") if isinstance(reply, dict) else None
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ResponseError(f"OpenAI {stage}: expected one choice")
+    choice = choices[0]
+    reason = choice.get("finish_reason")
+    allowed = ("tool_calls", "stop") if stage == "tool" else ("stop",)
+    if reason not in allowed:
+        label = reason if reason in ("length", "content_filter", "tool_calls") else "unexpected"
+        raise ResponseError(f"OpenAI {stage}: {label} finish reason")
+    message = choice.get("message")
+    if not isinstance(message, dict) or message.get("refusal"):
+        raise ResponseError(f"OpenAI {stage}: missing message or refusal")
+    return message
+
+
+def openai_json(raw, stage):
+    try:
+        return loads(raw)
+    except (ValueError, TypeError, RecursionError):
+        raise ResponseError(f"OpenAI {stage}: invalid JSON") from None
+
+
 def tool_turn(provider, body, reply, args):
     if provider == "openai":
-        choice, = reply["choices"]
-        call, = choice["message"]["tool_calls"]
-        function = call["function"]
-        if (choice["finish_reason"] != "tool_calls" or call["type"] != "function"
-                or function["name"] != TOOL["name"] or loads(function["arguments"]) != args):
-            raise ValueError("Unexpected OpenAI tool call")
+        message = openai_message(reply, "tool")
+        calls = message.get("tool_calls")
+        if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
+            raise ResponseError("OpenAI tool: expected exactly one call")
+        call = calls[0]
+        function = call.get("function")
+        if (call.get("type") != "function" or not isinstance(function, dict)
+                or function.get("name") != TOOL["name"] or not isinstance(call.get("id"), str)
+                or not call["id"].strip()):
+            raise ResponseError("OpenAI tool: invalid function name, type or call ID")
+        raw = function.get("arguments")
+        if openai_json(raw, "arguments") != args:
+            raise ResponseError("OpenAI tool: arguments differ from requested claim")
+        clean_call = {"id": call["id"], "type": "function",
+                      "function": {"name": TOOL["name"], "arguments": raw}}
 
         def finish(result):
-            return {**body, "tool_choice": "none", "response_format": {"type": "json_object"},
+            schema = {"type": "object", "additionalProperties": False,
+                      "properties": {"verdict": {"type": "string"}, "reference": {"type": "string"}},
+                      "required": ["verdict", "reference"]}
+            return {"response_format": {"type": "json_schema", "json_schema": {
+                        "name": "readback_result", "strict": True, "schema": schema}},
                     "messages": body["messages"] + [
-                        {"role": "assistant", "tool_calls": [call], "content": None},
+                        {"role": "assistant", "tool_calls": [clean_call], "content": None},
                         {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)}]}
         return finish
 
@@ -169,11 +211,10 @@ def tool_turn(provider, body, reply, args):
 
 def final_answer(provider, reply):
     if provider == "openai":
-        choice, = reply["choices"]
-        message = choice["message"]
-        if choice["finish_reason"] != "stop" or message.get("refusal") or message.get("tool_calls"):
-            raise ValueError("Incomplete OpenAI answer")
-        return loads(message["content"])
+        message = openai_message(reply, "answer")
+        if message.get("tool_calls"):
+            raise ResponseError("OpenAI answer: unexpected extra tool call")
+        return openai_json(message.get("content"), "answer")
     if provider == "claude":
         if reply["stop_reason"] != "end_turn":
             raise ValueError("Incomplete answer")
@@ -259,7 +300,7 @@ async def check(session, pod, phase, stale, provider=None, credentials=None):
             "audit_id": receipt["id"], "audit_sha256": receipt["sha256"]}
 
 
-async def run(token, send, interactive=False):
+async def run(token, send, interactive=False, selected=None):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
     pod = discover(token)
@@ -272,12 +313,12 @@ async def run(token, send, interactive=False):
         if "verify_pod" not in {t.name for t in (await session.list_tools()).tools}:
             raise RuntimeError("Missing verify_pod")
         pair = {}
-        providers = DEFAULT_PAIR if interactive else PROVIDERS
+        providers = [selected] if selected else (DEFAULT_PAIR if interactive else PROVIDERS)
         for provider in ([None, *providers] if send else [None]):
             if provider and interactive and not pair:
                 print("Local MCP checks: 3/3 passed")
                 try:
-                    pair = interactive_pair()
+                    pair = interactive_pair(selected)
                 except ProviderSetupError as error:
                     print(error, "No provider requests sent.")
                     return False
@@ -287,20 +328,21 @@ async def run(token, send, interactive=False):
                 if pair is None:
                     print("No provider requests sent.")
                     return None
-            matches = 0
+            matches = attempted = 0
             for phase, stale in CASES:
                 try:
+                    attempted += 1
                     row = await check(session, pod, phase, stale, provider, pair.get(provider))
                     matches += row["model_echo_matches"] is True
                     print(json.dumps(row), flush=True)
                     passed &= row["demo_state_matches"] and row["model_echo_matches"] is not False
                 except Exception as error:
                     print(provider or "local", phase, stale, "FAILED",
-                          str(error) if type(error) is RuntimeError and str(error).startswith(("openai HTTP ", "claude HTTP ", "gemini HTTP ")) else type(error).__name__)
+                          str(error) if isinstance(error, ResponseError) or (type(error) is RuntimeError and str(error).startswith(("openai HTTP ", "claude HTTP ", "gemini HTTP "))) else type(error).__name__)
                     passed = False
                     break
             if provider:
-                print(f"{provider} exact verdict and reference matches: {matches}/{len(CASES)}")
+                print(f"{provider} exact verdict and reference matches: {matches}/{attempted} attempted, {len(CASES)-attempted} skipped")
             if provider is None and not passed:
                 return False
     return passed

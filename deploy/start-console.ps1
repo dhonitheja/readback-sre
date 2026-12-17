@@ -3,9 +3,11 @@ param(
     [string]$AuditPath = "$env:LOCALAPPDATA\Readback-SRE\verification.sqlite3",
     [switch]$Prometheus,
     [switch]$CheckMcp,
-    [switch]$CheckProviders
+    [switch]$CheckProviders,
+    [ValidateSet("openai", "claude")][string]$Provider
 )
 $ErrorActionPreference = "Stop"
+if ($Provider -and -not $CheckProviders) { throw "Use -Provider with -CheckProviders." }
 if ($CheckMcp -and $CheckProviders) { throw "Choose either -CheckMcp or -CheckProviders." }
 $pythonExe = (Get-Command $PythonPath -CommandType Application).Source
 $kubectlExe = (Get-Command kubectl -CommandType Application).Source
@@ -32,7 +34,9 @@ try {
         [Environment]::SetEnvironmentVariable($key, $settings[$key], "Process")
     }
     if ($CheckProviders) {
-        & $pythonExe (Join-Path $PSScriptRoot '..\check_local_mcp.py') --providers
+        $providerArgs = @("--providers")
+        if ($Provider) { $providerArgs += @("--provider", $Provider.ToLowerInvariant()) }
+        & $pythonExe (Join-Path $PSScriptRoot '..\check_local_mcp.py') @providerArgs
         if ($LASTEXITCODE -eq 2) { return }
         if ($LASTEXITCODE -ne 0) { throw "Provider check failed. See the diagnostic above." }
         return
