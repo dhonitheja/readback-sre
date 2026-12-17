@@ -1,6 +1,7 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
 import json
+from strict_json import loads
 import os
 import secrets
 from fastapi import FastAPI, Request, HTTPException
@@ -14,15 +15,17 @@ TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
 async def verify(request: Request):
     if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
         raise HTTPException(403,"Invalid host")
-    if not secrets.compare_digest(request.headers.get("authorization",""),"Bearer "+TOKEN):
+    if not secrets.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
         raise HTTPException(401,"Authorization required")
+    if request.headers.get("content-type","").split(";")[0].strip().lower()!="application/json":
+        raise HTTPException(415,"JSON required")
     body=bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body)>200000:
             raise HTTPException(413,"Request too large")
     try:
-        doc=json.loads(body)
+        doc=loads(body)
         if not isinstance(doc,dict) or set(doc)!={"projection","claims"}:
             raise ValueError()
         claims=doc["claims"]
@@ -39,7 +42,7 @@ async def verify(request: Request):
                             "comparator_seconds":result["deterministic_seconds"]})
         return {"scope":"caller-supplied restricted evidence; authenticity not independently established",
                 "projection_sha256":digest,"results":results}
-    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         raise HTTPException(422,"Invalid claim or evidence") from None
 
 if __name__=="__main__":
