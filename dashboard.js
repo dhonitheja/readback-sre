@@ -244,6 +244,7 @@ function chatBubble(role,message){const n=document.createElement('div');n.classN
 let chatting=false, previousIntent=null;
 el('case').addEventListener('change',()=>{previousIntent=null;el('chatlog').replaceChildren();chatBubble('assistant','Incident changed. Start a new investigation.');});
 el('newchat').onclick=()=>{if(!chatting){previousIntent=null;el('chatlog').replaceChildren();chatBubble('assistant','New conversation. Ask about the selected incident.');}};
+function isFollowup(message){return /^(can you |could you |please )?(explain (that|this) further|elaborate|tell me more|why is that)\??$/.test(message.toLowerCase().trim());}
 function deterministicIntent(message,previous){const q=message.toLowerCase().trim();if(/\b(restart|delete|scale|deploy|execute|kill|modify)\b/.test(q))return 'help';if(/^(can you |could you |please )?(explain (that|this) further|elaborate|tell me more|why is that)\??$/.test(q))return previous||'help';if(/root cause|what caused/.test(q))return 'root_cause';if(/analy[sz]e|summari[sz]e|overview|what is happening/.test(q))return 'summary';if(/check|recommend|investigate|next step|what should/.test(q))return 'checks';if(/finding|verified|evidence/.test(q))return 'findings';if(/incident/.test(q))return 'summary';return 'help';}
 async function groundedWithRetry(i){for(let attempt=0;;attempt++){try{return await request('/api/cases/'+i+'/grounded',{method:'POST',headers:{'Content-Type':'application/json'},body:'null'});}catch(e){if(e.status!==409||attempt>=3)throw e;await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));}}}
 async function chatSend(message){
@@ -252,7 +253,9 @@ async function chatSend(message){
  const i=el('case').value;chatBubble('user',message);const reply=chatBubble('assistant','Case '+i+' · Checking local evidence…');
  try{
  let intent=deterministicIntent(message,previousIntent), mode='deterministic';
- if(el('aichat').checked){const routed=await request('/api/chat/intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:message,previous:previousIntent})});intent=routed.intent;mode=routed.mode;}
+ const followup=isFollowup(message);
+ if(followup&&previousIntent){mode='context_followup';}
+ else if(el('aichat').checked&&!followup){const routed=await request('/api/chat/intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:message,previous:previousIntent})});intent=routed.intent;mode=routed.mode;}
 
  const q=({summary:'summary',findings:'findings',checks:'checks',root_cause:'root cause',help:'help'})[intent];
  if(intent==='help'||!q){reply.textContent='I can summarize the selected incident, list verified findings, suggest investigation checks, or explain root-cause limitations. Arbitrary AI questions are not supported in this local mode.';return;}
@@ -261,7 +264,7 @@ async function chatSend(message){
  const g=d.grounded_report;
  reply.replaceChildren();
  function add(tag,txt,parent=reply){const n=document.createElement(tag);n.textContent=txt;parent.append(n);return n;}
- add('h3','Case '+i+' · Investigation overview');
+ add('h3','Case '+i+(followup?' · Follow-up explanation':' · Investigation overview'));
  add('p','Evidence coverage: '+g.verified_count+'/'+g.available_count+' projected signals. Incident severity and root cause are not established.');
  const multi=intent==='summary'||/analy[sz]e|overview|summary|summarize/.test(message.toLowerCase()) || (/evidence|finding/.test(message.toLowerCase())&&/check|recommend|next/.test(message.toLowerCase()));
  if(multi||!/check|recommend/.test(q)){
@@ -269,7 +272,7 @@ async function chatSend(message){
  for(const f of g.findings){
  const card=add('details','');card.className='evidencecard';
  add('summary',f.text,card);
- add('p','Captured evidence reference (local only)',card);
+ add('p',followup?'Interpretation: this is a captured observation, not a causal diagnosis. Inspect the source below.':'Captured evidence reference (local only)',card);
  add('pre',JSON.stringify(f.evidence,null,2),card);
  }
  if(!g.findings.length)add('p','No verified projected observations.');
@@ -277,8 +280,9 @@ async function chatSend(message){
  if(multi||/check|recommend|summary|incident/.test(q)){
  add('h4','Suggested investigation checks · not executed');
  const list=add('ol','');
- for(const c of d.recommended_checks)add('li',c.recommended_check,list);
+ for(const c of d.recommended_checks){const item=add('li',c.recommended_check,list);if(followup){const refs=g.findings.filter(f=>c.evidence_ids.includes(f.observation.id));add('p',refs.length?'Why this check is suggested: '+refs.map(f=>f.text).join(' '):'Why this check is suggested: '+(c.type==='METRIC_COVERAGE'?'Usable metric screening is unavailable.':'Verification coverage is incomplete.'),item);for(const f of refs){const detail=add('details','',item,'evidencecard');add('summary','Inspect supporting capture '+f.observation.id,detail);add('pre',JSON.stringify(f.evidence,null,2),detail);}}}
  }
+ if(followup&&intent==='root_cause')add('p','Establishing causation requires corroborating temporal and dependency evidence; the available observations alone cannot establish it.');
  add('p','Keyword matches can overlap; observations are not proof of causation.');
  add('small','Routing: '+mode+' · Deterministic evidence review · Independent accuracy not established');
  const topology=add('button','Open topology explorer');topology.type='button';topology.onclick=()=>{location.hash='topology';el('diagnose').click();};
