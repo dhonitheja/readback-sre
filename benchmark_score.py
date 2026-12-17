@@ -42,6 +42,7 @@ def metrics(pairs):
             "confusion":[{"oracle":a,"prediction":b,"count":n} for (a,b),n in sorted(Counter(pairs).items())]}
 
 def score(oracle,predictions,judge, resamples=10000):
+    if type(resamples) is not int or resamples<1: raise ValueError("Positive bootstrap count required")
     gold=index(oracle,("incident","claim_id","verdict","evidence_note"))
     pred=index(predictions,("incident","claim_id","verdict"))
     base=index(judge,("incident","claim_id","verdict"))
@@ -64,7 +65,10 @@ def score(oracle,predictions,judge, resamples=10000):
     ci=[draws[int(.025*(len(draws)-1))],draws[int(.975*(len(draws)-1))]] if draws else None
     return {"incidents":len(ids),"claims":len(rows),"verifier":a,"judge":b,"macro_f1_delta":delta,
             "incident_bootstrap_delta_95":ci,"bootstrap_seed":42,"bootstrap_valid_resamples":len(draws),
-            "baseline_unsupported_or_contradicted_rate":sum(x in ("UNSUPPORTED","CONTRADICTED") for x,y,z in rows)/len(rows),
+            "oracle_unsupported_or_contradicted_rate":sum(x in ("UNSUPPORTED","CONTRADICTED") for x,y,z in rows)/len(rows),
+            "baseline_unsupported_or_contradicted_rate":sum(z in ("UNSUPPORTED","CONTRADICTED") for x,y,z in rows)/len(rows),
+            "verifier_accuracy":sum(x==y for x,y,z in rows)/len(rows),
+            "judge_accuracy":sum(x==z for x,y,z in rows)/len(rows),
             "human_agreement":None,"semantic_claim_coverage":None,"leakage_status":"not_assessed",
             "decision":"not_established","scope":"Exploratory paired structured-claim scoring; oracle independence must be established separately."}
 
