@@ -70,3 +70,52 @@ class PairedTests(unittest.IsolatedAsyncioTestCase):
                     runner.discover("private-token")
                 self.assertNotIn("private-token", str(raised.exception))
                 connection.return_value.close.assert_called_once()
+
+
+def openai_turn(provider, body, credentials=None):
+    if len(body["messages"]) == 1:
+        args = body["messages"][0]["content"].split("arguments ")[1].split(". After")[0]
+        message = {"tool_calls": [{"id": "test", "type": "function",
+                   "function": {"name": "verify_pod", "arguments": args}}]}
+        reason = "tool_calls"
+    else:
+        if body["messages"][-1]["tool_call_id"] != "test":
+            raise AssertionError()
+        message = {"content": body["messages"][-1]["content"]}
+        reason = "stop"
+    return {"usage": {"total_tokens": 20}, "choices": [{"message": message, "finish_reason": reason}]}
+
+
+class ProviderTests(unittest.IsolatedAsyncioTestCase):
+    def test_cancel_and_swapped(self):
+        with patch.dict(runner.os.environ, {}, clear=True), patch("paired_mcp.sys.stdin.isatty", return_value=True), \
+                patch("paired_mcp.getpass.getpass", side_effect=["sk-ant-test", "sk-test", "sk-ant-test"]), \
+                patch("builtins.input", return_value="no"), patch("paired_mcp.post") as send:
+            self.assertIsNone(runner.interactive_pair())
+            self.assertIsNone(runner.interactive_pair())
+            send.assert_not_called()
+
+    def test_no_redirected_key_entry(self):
+        with patch("paired_mcp.sys.stdin.isatty", return_value=False), patch("paired_mcp.getpass.getpass") as prompt:
+            self.assertIsNone(runner.interactive_pair())
+            prompt.assert_not_called()
+
+    def test_openai_changed_args(self):
+        body = runner.begin("openai", {"target":"current","expected":"Running"})
+        reply = openai_turn("openai", body)
+        with self.assertRaises(ValueError):
+            runner.tool_turn("openai", body, reply, {"target":"current","expected":"Pending"})
+
+    async def test_openai_result_and_usage(self):
+        session = AsyncMock()
+        session.call_tool.return_value = SimpleNamespace(isError=False, structuredContent={
+            "results": [{"verdict":"VERIFIED"}], "audit":{"id":"a"*32,"sha256":"b"*64}})
+        with patch("paired_mcp.post", side_effect=openai_turn) as post:
+            row = await runner.check(session, dict(namespace="demo", name="private-pod", uid="secret-uid"),
+                                     "Running", False, "openai", ("sk-test", "test-model"))
+        self.assertTrue(row["model_echo_matches"])
+        self.assertEqual(row["tokens"], 40)
+        for call in post.call_args_list:
+            raw = json.dumps(call.args[1])
+            for value in ("private-pod", "secret-uid", "sk-test", "b"*64):
+                self.assertNotIn(value, raw)

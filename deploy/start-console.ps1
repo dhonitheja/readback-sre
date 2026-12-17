@@ -2,9 +2,11 @@ param(
     [string]$PythonPath = "python",
     [string]$AuditPath = "$env:LOCALAPPDATA\Readback-SRE\verification.sqlite3",
     [switch]$Prometheus,
-    [switch]$CheckMcp
+    [switch]$CheckMcp,
+    [switch]$CheckProviders
 )
 $ErrorActionPreference = "Stop"
+if ($CheckMcp -and $CheckProviders) { throw "Choose either -CheckMcp or -CheckProviders." }
 $pythonExe = (Get-Command $PythonPath -CommandType Application).Source
 $kubectlExe = (Get-Command kubectl -CommandType Application).Source
 if (Get-NetTCPConnection -LocalPort 8767 -State Listen -ErrorAction SilentlyContinue) {
@@ -28,6 +30,11 @@ try {
     foreach ($key in $settings.Keys) {
         $previous[$key] = [Environment]::GetEnvironmentVariable($key, "Process")
         [Environment]::SetEnvironmentVariable($key, $settings[$key], "Process")
+    }
+    if ($CheckProviders) {
+        & $pythonExe (Join-Path $PSScriptRoot '..\check_local_mcp.py') --providers
+        if ($LASTEXITCODE -ne 0) { throw "Provider check cancelled or failed. See the diagnostic above." }
+        return
     }
     if ($CheckMcp) {
         & $pythonExe (Join-Path $PSScriptRoot '..\check_local_mcp.py')

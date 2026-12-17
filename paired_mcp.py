@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import secrets
 import sys
+import time
+import warnings
 
 from strict_json import loads
 
@@ -22,10 +24,45 @@ SCHEMA = {"type": "object", "properties": {
     "required": ["target", "expected"]}
 
 
-def post(provider, body):
-    key, model = (os.environ[k] for k in PROVIDERS[provider])
+DEFAULT_PAIR = {"openai": ("OPENAI_API_KEY", "OPENAI_MODEL", "gpt-4.1-mini"),
+                "claude": ("ANTHROPIC_API_KEY", "CLAUDE_MODEL", "claude-haiku-5-5")}
+
+
+def interactive_pair():
+    if not sys.stdin.isatty():
+        print("Use an interactive terminal for hidden input.")
+        return None
+    pair = {}
+    for provider, (variable, model_var, default) in DEFAULT_PAIR.items():
+        model = os.getenv(model_var) or default
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}", model):
+            print("Invalid model setting", model_var)
+            return None
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            key = (os.getenv(variable) or getpass.getpass(f"{provider} API key (hidden): ")).strip()
+        if not key or not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key):
+            print("Invalid key input for", provider)
+            return None
+        if key.startswith("sk-ant-") != (provider == "claude") or (provider == "openai" and not key.startswith("sk-")):
+            print("Check the provider key for", provider)
+            return None
+        pair[provider] = (key, model)
+    print("Models:", pair["openai"][1], "and", pair["claude"][1])
+    print("Up to 12 billable requests. Shares demo aliases, phase claims, verdicts and random references.")
+    if input("Type SEND to proceed or Enter to cancel: ").strip() != "SEND":
+        return None
+    return pair
+
+
+def post(provider, body, credentials=None):
+    key, model = credentials or tuple(os.environ[k] for k in PROVIDERS[provider])
     headers = {"Content-Type": "application/json"}
-    if provider == "claude":
+    if provider == "openai":
+        host, path = "api.openai.com", "/v1/chat/completions"
+        headers["Authorization"] = "Bearer " + key
+        body = dict(body, model=model, max_completion_tokens=1024, store=False)
+    elif provider == "claude":
         host, path = "api.anthropic.com", "/v1/messages"
         headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
         body = dict(body, model=model, max_tokens=1024)
@@ -48,6 +85,12 @@ def begin(provider, args):
     prompt = ("Call verify_pod once with these exact arguments " + json.dumps(args)
               + ". After receiving the result, output only the JSON object with "
               "the exact verdict and reference fields. Never guess.")
+    if provider == "openai":
+        return {"messages": [{"role": "user", "content": prompt}],
+                "tools": [{"type": "function", "function": dict(TOOL, strict=True,
+                           parameters=dict(SCHEMA, additionalProperties=False))}],
+                "tool_choice": {"type": "function", "function": {"name": TOOL["name"]}},
+                "parallel_tool_calls": False}
     if provider == "claude":
         return {"messages": [{"role": "user", "content": prompt}],
                 "tools": [dict(TOOL, input_schema=SCHEMA)],
@@ -58,6 +101,21 @@ def begin(provider, args):
 
 
 def tool_turn(provider, body, reply, args):
+    if provider == "openai":
+        choice, = reply["choices"]
+        call, = choice["message"]["tool_calls"]
+        function = call["function"]
+        if (choice["finish_reason"] != "tool_calls" or call["type"] != "function"
+                or function["name"] != TOOL["name"] or loads(function["arguments"]) != args):
+            raise ValueError("Unexpected OpenAI tool call")
+
+        def finish(result):
+            return {**body, "tool_choice": "none", "response_format": {"type": "json_object"},
+                    "messages": body["messages"] + [
+                        {"role": "assistant", "tool_calls": [call], "content": None},
+                        {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)}]}
+        return finish
+
     claude = provider == "claude"
     if claude:
         content = reply["content"]
@@ -85,6 +143,12 @@ def tool_turn(provider, body, reply, args):
 
 
 def final_answer(provider, reply):
+    if provider == "openai":
+        choice, = reply["choices"]
+        message = choice["message"]
+        if choice["finish_reason"] != "stop" or message.get("refusal") or message.get("tool_calls"):
+            raise ValueError("Incomplete OpenAI answer")
+        return loads(message["content"])
     if provider == "claude":
         if reply["stop_reason"] != "end_turn":
             raise ValueError("Incomplete answer")
@@ -126,11 +190,24 @@ def discover(token):
         conn.close()
 
 
-async def check(session, pod, phase, stale, provider=None):
+async def check(session, pod, phase, stale, provider=None, credentials=None):
+    started = time.monotonic()
+    tokens = []
+
+    async def exchange(payload):
+        params = (credentials,) if credentials else ()
+        reply = await asyncio.to_thread(post, provider, payload, *params)
+        usage = reply.get("usage", reply.get("usageMetadata", {}))
+        total = usage.get("total_tokens", usage.get("totalTokenCount"))
+        if provider == "claude" and "input_tokens" in usage and "output_tokens" in usage:
+            total = sum(usage.get(k, 0) for k in ("input_tokens", "output_tokens",
+                        "cache_creation_input_tokens", "cache_read_input_tokens"))
+        tokens.append(total)
+        return reply
     args = {"target": "stale" if stale else "current", "expected": phase}
     if provider:
         body = begin(provider, args)
-        follow = tool_turn(provider, body, await asyncio.to_thread(post, provider, body), args)
+        follow = tool_turn(provider, body, await exchange(body), args)
     result = await session.call_tool("verify_pod", {
         "namespace": pod["namespace"], "name": pod["name"], "predicate": "phase",
         "uid": "invalid-demo-uid" if stale else pod["uid"], "expected": phase})
@@ -147,15 +224,17 @@ async def check(session, pod, phase, stale, provider=None):
     answer = {"verdict": verdict, "reference": secrets.token_hex(8)}
     faithful = None
     if provider:
-        reply = await asyncio.to_thread(post, provider, follow(answer))
+        reply = await exchange(follow(answer))
         faithful = final_answer(provider, reply) == answer
     expected = "INSUFFICIENT_TELEMETRY" if stale else ("VERIFIED" if phase == "Running" else "CONTRADICTED")
-    return {**args, "provider": provider or "local", "verdict": verdict,
+    return {**args, "elapsed_ms": round((time.monotonic()-started)*1000, 1),
+            "tokens": sum(tokens) if tokens and all(type(n) is int for n in tokens) else None,
+            "provider": provider or "local", "verdict": verdict,
             "demo_state_matches": expected == verdict, "model_echo_matches": faithful,
             "audit_id": receipt["id"], "audit_sha256": receipt["sha256"]}
 
 
-async def run(token, send):
+async def run(token, send, interactive=False):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
     pod = discover(token)
@@ -167,17 +246,29 @@ async def run(token, send):
         await session.initialize()
         if "verify_pod" not in {t.name for t in (await session.list_tools()).tools}:
             raise RuntimeError("Missing verify_pod")
-        for provider in ([None, *PROVIDERS] if send else [None]):
+        pair = {}
+        providers = DEFAULT_PAIR if interactive else PROVIDERS
+        for provider in ([None, *providers] if send else [None]):
+            if provider and interactive and not pair:
+                print("Local MCP checks: 3/3 passed")
+                pair = interactive_pair()
+                if not pair:
+                    print("External test cancelled. No provider requests sent.")
+                    return False
+            matches = 0
             for phase, stale in CASES:
                 try:
-                    row = await check(session, pod, phase, stale, provider)
+                    row = await check(session, pod, phase, stale, provider, pair.get(provider))
+                    matches += row["model_echo_matches"] is True
                     print(json.dumps(row), flush=True)
                     passed &= row["demo_state_matches"] and row["model_echo_matches"] is not False
                 except Exception as error:
                     print(provider or "local", phase, stale, "FAILED",
-                          str(error) if type(error) is RuntimeError and str(error).startswith(("claude HTTP ", "gemini HTTP ")) else type(error).__name__)
+                          str(error) if type(error) is RuntimeError and str(error).startswith(("openai HTTP ", "claude HTTP ", "gemini HTTP ")) else type(error).__name__)
                     passed = False
                     break
+            if provider:
+                print(f"{provider} exact verdict and reference matches: {matches}/{len(CASES)}")
             if provider is None and not passed:
                 return False
     return passed

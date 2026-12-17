@@ -1,4 +1,5 @@
 """Run the local MCP checks against a temporary, authenticated Readback API."""
+import argparse
 import asyncio
 import socket
 
@@ -8,7 +9,7 @@ import paired_mcp
 from verification_api import app, TOKEN
 
 
-async def check():
+async def check(providers=False):
     # Bind before starting the client so an occupied port never gets our token.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -28,7 +29,7 @@ async def check():
                     return False
                 if server.started:
                     # Discovery uses synchronous HTTP. Keep the server loop free.
-                    return await asyncio.to_thread(asyncio.run, paired_mcp.run(TOKEN, False))
+                    return await asyncio.to_thread(asyncio.run, paired_mcp.run(TOKEN, providers, interactive=providers))
                 await asyncio.sleep(0.05)
             print("Temporary API startup timed out.")
             return False
@@ -38,8 +39,11 @@ async def check():
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--providers", action="store_true")
+    providers = parser.parse_args().providers
     try:
-        passed = asyncio.run(check())
+        passed = asyncio.run(check(providers))
     except paired_mcp.DiscoveryError as error:
         print(error)
         return 1
@@ -47,9 +51,12 @@ def main():
         print("Install the MCP Python SDK 1.x in the selected Python environment.")
         return 1
     except Exception as error:
-        print("Local MCP check failed:", type(error).__name__)
+        print("MCP check failed:", type(error).__name__)
         return 1
-    print("Local MCP checks: 3/3 passed" if passed else "Local MCP checks failed")
+    if providers:
+        print("Paired checks passed" if passed else "Paired checks did not complete successfully")
+    else:
+        print("Local MCP checks: 3/3 passed" if passed else "Local MCP checks failed")
     return 0 if passed else 1
 
 
