@@ -1,0 +1,48 @@
+"""Loopback-only verification API. Accepts restricted evidence, never raw captures."""
+import hashlib
+import json
+import os
+import secrets
+from fastapi import FastAPI, Request, HTTPException
+from benchmark_multisource import compare, rule
+from benchmark_projection import checked_payload
+
+app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
+TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
+
+@app.post("/v1/verify")
+async def verify(request: Request):
+    if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
+        raise HTTPException(403,"Invalid host")
+    if not secrets.compare_digest(request.headers.get("authorization",""),"Bearer "+TOKEN):
+        raise HTTPException(401,"Authorization required")
+    body=bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body)>200000:
+            raise HTTPException(413,"Request too large")
+    try:
+        doc=json.loads(body)
+        if not isinstance(doc,dict) or set(doc)!={"projection","claims"}:
+            raise ValueError()
+        claims=doc["claims"]
+        if not isinstance(claims,list) or not 1<=len(claims)<=50:
+            raise ValueError()
+        payload=json.dumps(doc["projection"],sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+        digest=hashlib.sha256(payload).hexdigest()
+        checked_payload(payload,digest)
+        results=[]
+        for index,claim in enumerate(claims):
+            result=compare(payload,digest,claim,rule)
+            results.append({"claim_index":index,"verdict":result["deterministic"],
+                            "evidence_input_sha256":result["input_sha256"],
+                            "comparator_seconds":result["deterministic_seconds"]})
+        return {"scope":"caller-supplied restricted evidence; authenticity not independently established",
+                "projection_sha256":digest,"results":results}
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        raise HTTPException(422,"Invalid claim or evidence") from None
+
+if __name__=="__main__":
+    import uvicorn
+    print("Local verification bearer token:",TOKEN)
+    uvicorn.run(app,host="127.0.0.1",port=8767)
