@@ -1,5 +1,7 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
+import time
+from verification_audit import record_result
 from kubernetes_logs import verify_log_claim
 from prometheus_evidence import verify_metric
 import subprocess
@@ -36,6 +38,7 @@ async def verify(request: Request):
         if len(body)>200000:
             raise HTTPException(413,"Request too large")
     try:
+        started=time.monotonic()
         doc=loads(body)
         logs=request.url.path=="/v1/verify/live/logs"
         metric=request.url.path=="/v1/verify/live/metric"
@@ -48,23 +51,28 @@ async def verify(request: Request):
         claims=doc["claims"]
         if not isinstance(claims,list) or not 1<=len(claims)<=50:
             raise ValueError()
+        async def audited(result):
+            try:
+                return await run_in_threadpool(record_result,request.url.path,claims,result,time.monotonic()-started)
+            except RuntimeError:
+                raise HTTPException(503,"Audit unavailable") from None
         if logs:
             if len(claims)!=1:
                 raise ValueError("One log claim required")
             try:
-                return await run_in_threadpool(verify_log_claim,claims[0])
+                return await audited(await run_in_threadpool(verify_log_claim,claims[0]))
             except RuntimeError:
                 raise HTTPException(503,"Log evidence unavailable") from None
         if metric:
             if len(claims)!=1:
                 raise ValueError("One metric claim required")
             try:
-                return await run_in_threadpool(verify_metric,claims[0])
+                return await audited(await run_in_threadpool(verify_metric,claims[0]))
             except RuntimeError:
                 raise HTTPException(503,"Metric evidence unavailable") from None
         if named:
             try:
-                return await run_in_threadpool(verify_live_named,claims)
+                return await audited(await run_in_threadpool(verify_live_named,claims))
             except (OSError,RuntimeError,subprocess.SubprocessError):
                 raise HTTPException(503,"Live evidence unavailable") from None
         if live:
@@ -88,8 +96,8 @@ async def verify(request: Request):
             results.append({"claim_index":index,"verdict":result["deterministic"],
                             "evidence_input_sha256":result["input_sha256"],
                             "comparator_seconds":result["deterministic_seconds"]})
-        return {**({"capture":capture} if live else {}),"scope":"fresh operator-configured Kubernetes capture; separate list calls not atomic" if live else "operator-pinned snapshot; freshness and original capture authenticity not established" if trusted else "caller-supplied restricted evidence; authenticity not independently established",
-                "projection_sha256":digest,"results":results}
+        return await audited({**({"capture":capture} if live else {}),"scope":"fresh operator-configured Kubernetes capture; separate list calls not atomic" if live else "operator-pinned snapshot; freshness and original capture authenticity not established" if trusted else "caller-supplied restricted evidence; authenticity not independently established",
+                "projection_sha256":digest,"results":results})
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         raise HTTPException(422,"Invalid claim or evidence") from None
 
