@@ -200,6 +200,25 @@ async def grounded_run(i:int,request:Request):
     finally:
         RUN_LOCK.release()
 
+
+@app.post("/api/chat/intent")
+async def chat_intent(request:Request):
+    from chat_router import classify
+    from starlette.concurrency import run_in_threadpool
+    if os.environ.get("READBACK_LOCAL_CHAT")!="1": raise HTTPException(403,"Local chat not enabled")
+    if request.headers.get("content-type","").split(";")[0]!="application/json": raise HTTPException(415)
+    raw=bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw)>4096: raise HTTPException(413)
+    try:
+        data=json.loads(raw)
+        if not isinstance(data,dict) or set(data)-{"question","previous"}: raise ValueError()
+        if not RUN_LOCK.acquire(blocking=False): raise HTTPException(409)
+        try: return await run_in_threadpool(classify,data["question"],data.get("previous"))
+        finally: RUN_LOCK.release()
+    except (ValueError,KeyError,TypeError,RecursionError): raise HTTPException(400,"Invalid chat request")
+
 if __name__=="__main__":
     import uvicorn
     print("Local dashboard session token:",SESSION_TOKEN,flush=True)
