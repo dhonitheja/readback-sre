@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from benchmark_projection import assemble, checked_payload
 
-def collect(executable,context,namespace,kubeconfig):
+def collect(executable,context,namespace,kubeconfig,*,structured_only=False):
     executable=Path(executable)
     kubeconfig=Path(kubeconfig)
     if not executable.is_absolute() or not kubeconfig.is_absolute():
@@ -25,12 +25,14 @@ def collect(executable,context,namespace,kubeconfig):
             raise ValueError("Capture too large")
         return result.stdout.decode("utf-8")
     started=time.time()
-    pods=get(["get","pods"])
+    pods=None if structured_only else get(["get","pods"])
     raw=json.loads(get(["get","pods,replicasets,deployments","-o","json"]))
     if not isinstance(raw,dict) or not isinstance(raw.get("items"),list):
         raise ValueError("Invalid Kubernetes response")
     if any(not isinstance(r,dict) or r.get("metadata",{}).get("namespace")!=namespace for r in raw["items"]):
         raise ValueError("Unexpected resource namespace")
+    if structured_only:
+        return raw["items"],started,time.time()
     payload,digest,mappings=assemble(kubernetes=json.dumps({"kubectl get pods -n "+namespace:pods}),resources=raw["items"])
     checked_payload(payload,digest)
     if len(payload)>200000 or time.time()-started>40:
