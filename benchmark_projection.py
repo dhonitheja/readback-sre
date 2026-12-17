@@ -3,6 +3,7 @@ No file access, model calls, or automatic export of identity mappings.
 """
 import hashlib
 import json
+from projection_contract import validate
 from benchmark_sanitizer import project_metrics, project_kubernetes, project_logs, project_ownership
 
 def assemble(*,kubernetes=None,metrics=None,logs=None,resources=None):
@@ -27,6 +28,4 @@ def checked_payload(payload,digest):
     if not isinstance(payload,bytes) or hashlib.sha256(payload).hexdigest()!=digest:
         raise ValueError("Projection integrity mismatch")
     document=json.loads(payload)
-    if document.get("schema")!="restricted-multisource-v1":
-        raise ValueError("Unsupported projection schema")
-    return document
+    return validate(document)
