@@ -1,7 +1,8 @@
 param(
     [string]$PythonPath = "python",
     [string]$AuditPath = "$env:LOCALAPPDATA\Readback-SRE\verification.sqlite3",
-    [switch]$Prometheus
+    [switch]$Prometheus,
+    [switch]$CheckMcp
 )
 $ErrorActionPreference = "Stop"
 $pythonExe = (Get-Command $PythonPath -CommandType Application).Source
@@ -27,6 +28,11 @@ try {
     foreach ($key in $settings.Keys) {
         $previous[$key] = [Environment]::GetEnvironmentVariable($key, "Process")
         [Environment]::SetEnvironmentVariable($key, $settings[$key], "Process")
+    }
+    if ($CheckMcp) {
+        & $pythonExe (Join-Path $PSScriptRoot '..\check_local_mcp.py')
+        if ($LASTEXITCODE -ne 0) { throw "Local MCP check failed. See the diagnostic above." }
+        return
     }
     Set-Clipboard -Value $settings.READBACK_API_TOKEN
     Write-Host "Open http://127.0.0.1:8767/console and paste the temporary token from your clipboard. Clear the clipboard after pasting."

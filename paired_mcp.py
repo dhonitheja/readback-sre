@@ -101,18 +101,26 @@ def final_answer(provider, reply):
     return loads(fenced[1] if fenced else text)
 
 
+class DiscoveryError(RuntimeError):
+    """Operator-facing error without request credentials or response bodies."""
+
+
 def discover(token):
     conn = http.client.HTTPConnection("127.0.0.1", 8767, timeout=30)
     try:
         conn.request("GET", "/v1/resources", headers={"Authorization": "Bearer " + token})
         response = conn.getresponse()
+        if response.status == 401:
+            raise DiscoveryError("HTTP 401: API token rejected. Use the current server token or restart with -CheckMcp.")
+        if response.status == 503:
+            raise DiscoveryError("HTTP 503: resource discovery unavailable. Check reader access and cluster availability.")
         if response.status != 200:
-            raise RuntimeError(f"Local discovery HTTP {response.status}")
+            raise DiscoveryError(f"Local discovery HTTP {response.status}")
         pods = [x["resource"] for x in loads(response.read())["resources"]
                 if x["resource"]["namespace"] == "readback-test" and x["resource"]["kind"] == "Pod"
                 and x["resource"]["name"].startswith("demo-api-")]
         if len(pods) != 1:
-            raise RuntimeError("Expected one demo-api pod in readback-test")
+            raise DiscoveryError(f"Expected one demo-api pod in readback-test, found {len(pods)}")
         return pods[0]
     finally:
         conn.close()
@@ -188,6 +196,12 @@ def main():
         parser.error("Missing Readback token")
     try:
         return 0 if asyncio.run(run(token, args.send)) else 1
+    except DiscoveryError as error:
+        print(error)
+        return 1
+    except ConnectionRefusedError:
+        print("No API listening at 127.0.0.1:8767. Start Readback or use -CheckMcp.")
+        return 1
     except Exception as error:
         print("Readback unavailable. Check API token, demo pod, audit and MCP installation.", type(error).__name__)
         return 1

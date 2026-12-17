@@ -61,3 +61,12 @@ class PairedTests(unittest.IsolatedAsyncioTestCase):
             row = await runner.check(self.session, self.pod, "Running", True)
             self.assertFalse(row["demo_state_matches"])
             post.assert_not_called()
+
+    def test_discovery_diagnostics(self):
+        for status, message in [(401, "token rejected"), (503, "discovery unavailable")]:
+            with patch("paired_mcp.http.client.HTTPConnection") as connection:
+                connection.return_value.getresponse.return_value.status = status
+                with self.assertRaisesRegex(runner.DiscoveryError, message) as raised:
+                    runner.discover("private-token")
+                self.assertNotIn("private-token", str(raised.exception))
+                connection.return_value.close.assert_called_once()

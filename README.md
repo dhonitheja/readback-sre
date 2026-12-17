@@ -26,7 +26,10 @@ Choose **Preview MCP prompt** in the guided form. Review resource names and UIDs
 
 ## Paired MCP check
 
-Keep the console API running with auditing enabled. Use a second terminal in this repository with the same Python environment and the MCP Python SDK 1.x installed. Run `python paired_mcp.py` for a local check. Supply the current console token privately at the hidden prompt or via `READBACK_API_TOKEN`. The runner discovers one demo-api pod in readback-test, pins its UID and expects Running, a contradiction for Pending, and insufficient telemetry for an invalid UID. Three successful checks create three audit records.
+For a one-terminal Windows check, stop the existing console with Ctrl+C and run
+`./deploy/start-console.ps1 -PythonPath $python -CheckMcp`. Add the same `-AuditPath` as your console to keep the receipts together. This mode starts a temporary loopback API, runs three local checks and shuts it down. It does not touch the clipboard or call providers. Restart the console normally for browser use.
+
+For a separate client, keep the console API running with auditing enabled. Use a second terminal in this repository with the same Python environment and the MCP Python SDK 1.x installed. Run `python paired_mcp.py` for a local check. Supply the current console token privately at the hidden prompt or via `READBACK_API_TOKEN`. The runner discovers one demo-api pod in readback-test, pins its UID and expects Running, a contradiction for Pending, and insufficient telemetry for an invalid UID. Three successful checks create three audit records.
 
 To exercise real models, set `CLAUDE_MODEL` and `GEMINI_MODEL` to supported tool-capable model IDs without a models/ prefix. Supply `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` through your local secret manager. Run `python paired_mcp.py --send` only if you accept up to 12 billable HTTPS requests. After local checks pass, each model gets the same three phase claims through a restricted tool wrapper. Only aliases, expected phases, verdicts and random references are shared from the test, with provider-specific conversation history. The local MCP client supplies the actual pod details. Audit identifiers remain local.
 
