@@ -7,10 +7,12 @@ import secrets
 from fastapi import FastAPI, Request, HTTPException
 from benchmark_multisource import compare, rule
 from benchmark_projection import checked_payload
+from trusted_evidence import retrieve
 
 app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
 
+@app.post("/v1/verify/trusted")
 @app.post("/v1/verify")
 async def verify(request: Request):
     if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
@@ -26,13 +28,20 @@ async def verify(request: Request):
             raise HTTPException(413,"Request too large")
     try:
         doc=loads(body)
-        if not isinstance(doc,dict) or set(doc)!={"projection","claims"}:
+        trusted=request.url.path=="/v1/verify/trusted"
+        if not isinstance(doc,dict) or set(doc)!=({"claims"} if trusted else {"projection","claims"}):
             raise ValueError()
         claims=doc["claims"]
         if not isinstance(claims,list) or not 1<=len(claims)<=50:
             raise ValueError()
-        payload=json.dumps(doc["projection"],sort_keys=True,separators=(",",":"),allow_nan=False).encode()
-        digest=hashlib.sha256(payload).hexdigest()
+        if trusted:
+            try:
+                payload,digest=retrieve()
+            except (OSError,RuntimeError,ValueError):
+                raise HTTPException(503,"Trusted evidence unavailable") from None
+        else:
+            payload=json.dumps(doc["projection"],sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+            digest=hashlib.sha256(payload).hexdigest()
         checked_payload(payload,digest)
         results=[]
         for index,claim in enumerate(claims):
@@ -40,7 +49,7 @@ async def verify(request: Request):
             results.append({"claim_index":index,"verdict":result["deterministic"],
                             "evidence_input_sha256":result["input_sha256"],
                             "comparator_seconds":result["deterministic_seconds"]})
-        return {"scope":"caller-supplied restricted evidence; authenticity not independently established",
+        return {"scope":"operator-pinned snapshot; freshness and original capture authenticity not established" if trusted else "caller-supplied restricted evidence; authenticity not independently established",
                 "projection_sha256":digest,"results":results}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         raise HTTPException(422,"Invalid claim or evidence") from None
