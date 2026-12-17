@@ -2,6 +2,8 @@
 import hashlib
 import os
 import stat
+import time
+import math
 from pathlib import Path
 from benchmark_projection import checked_payload
 
@@ -20,4 +22,13 @@ def retrieve():
     if len(payload)>200000:
         raise ValueError("Evidence too large")
     checked_payload(payload,expected)
+    captured=os.environ.get("READBACK_TRUSTED_CAPTURED_AT")
+    max_age=os.environ.get("READBACK_TRUSTED_MAX_AGE_SECONDS")
+    if captured is not None or max_age is not None:
+        if captured is None or max_age is None:
+            raise ValueError("Incomplete freshness configuration")
+        age=time.time()-float(captured)
+        limit=float(max_age)
+        if not math.isfinite(age) or not math.isfinite(limit) or not 0<=age<=limit or not 0<limit<=86400:
+            raise ValueError("Stale or invalid capture")
     return payload,hashlib.sha256(payload).hexdigest()
