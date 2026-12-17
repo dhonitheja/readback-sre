@@ -1,5 +1,8 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
+from verification_console import HTML, history
+from fastapi.responses import HTMLResponse
+import sqlite3
 import time
 from verification_audit import record_result
 from kubernetes_logs import verify_log_claim
@@ -18,6 +21,24 @@ from trusted_evidence import retrieve
 
 app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
+
+@app.get("/console")
+async def console(request: Request):
+    if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
+        raise HTTPException(403,"Invalid host")
+    return HTMLResponse(HTML,headers={"Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'","X-Content-Type-Options":"nosniff"})
+
+@app.get("/v1/audit/history")
+async def audit_history(request: Request):
+    if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
+        raise HTTPException(403,"Invalid host")
+    if not secrets.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
+        raise HTTPException(401,"Authorization required")
+    try:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(await run_in_threadpool(history),headers={"Cache-Control":"no-store"})
+    except (OSError,sqlite3.Error,ValueError,RuntimeError,KeyError,TypeError):
+        raise HTTPException(503,"Audit unavailable or integrity check failed") from None
 
 @app.post("/v1/verify/live/logs")
 @app.post("/v1/verify/live/metric")
@@ -38,7 +59,7 @@ async def verify(request: Request):
         if len(body)>200000:
             raise HTTPException(413,"Request too large")
     try:
-        started=time.monotonic()
+        request_started=time.monotonic()
         doc=loads(body)
         logs=request.url.path=="/v1/verify/live/logs"
         metric=request.url.path=="/v1/verify/live/metric"
@@ -53,7 +74,7 @@ async def verify(request: Request):
             raise ValueError()
         async def audited(result):
             try:
-                return await run_in_threadpool(record_result,request.url.path,claims,result,time.monotonic()-started)
+                return await run_in_threadpool(record_result,request.url.path,claims,result,time.monotonic()-request_started)
             except RuntimeError:
                 raise HTTPException(503,"Audit unavailable") from None
         if logs:
