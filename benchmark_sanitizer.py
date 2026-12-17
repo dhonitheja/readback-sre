@@ -79,3 +79,39 @@ def project_logs(raw):
         mapping[alias]=key
         rows.append({"stream":alias,"counts":{category:len(re.findall(pattern,value,re.I)) for category,pattern in patterns.items()}})
     return {"schema":"restricted-log-counts-v1","observations":rows},mapping
+
+
+def project_ownership(items):
+    """Project UID-backed ownership candidates, never raw resource fields.
+    Input must be a locally parsed list; no YAML parsing or file access here.
+    """
+    if not isinstance(items,list) or len(items)>10000:
+        raise ValueError("Invalid resource list")
+    kinds={"Pod","ReplicaSet","Deployment"}
+    aliases={}
+    nodes=[]
+    edges=[]
+    def alias(key):
+        return aliases.setdefault(key,"resource_"+str(len(aliases)+1))
+    for item in items:
+        if not isinstance(item,dict):
+            raise ValueError("Invalid resource")
+        kind=item.get("kind")
+        if kind not in kinds: continue
+        m=item.get("metadata",{})
+        if not isinstance(m,dict): raise ValueError("Invalid metadata")
+        key=(m.get("namespace"),kind,m.get("name"),m.get("uid"))
+        if not all(isinstance(v,str) and v for v in key): continue
+        child=alias(key)
+        nodes.append({"entity":child,"kind":kind})
+        refs=m.get("ownerReferences",[])
+        if not isinstance(refs,list) or len(refs)>100:
+            raise ValueError("Invalid owner references")
+        for ref in refs:
+            if not isinstance(ref,dict): raise ValueError("Invalid owner reference")
+            if ref.get("controller") is not True: continue
+            if (kind,ref.get("kind")) not in {("Pod","ReplicaSet"),("ReplicaSet","Deployment")}: continue
+            parent=(key[0],ref.get("kind"),ref.get("name"),ref.get("uid"))
+            if not all(isinstance(v,str) and v for v in parent): continue
+            edges.append({"child":child,"parent":alias(parent)})
+    return {"schema":"restricted-ownership-v1","nodes":nodes,"owner_references":edges},{v:k for k,v in aliases.items()}
