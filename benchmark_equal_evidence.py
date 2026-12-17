@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import sys
+import os
 from pathlib import Path
 from benchmark_runner import load
 from benchmark_judge import prepare,run,MODEL
@@ -33,7 +34,7 @@ def main():
     if a.output.exists(): raise FileExistsError("Choose new output directory")
     rows,sha=load(a.claims)
     if sha!=a.claims_sha256: raise PermissionError("Claim hash mismatch")
-    root=Path(__file__).resolve().parent/"data"
+    root=Path(os.environ.get("READBACK_DATA_ROOT",str(Path(__file__).resolve().parent/"data"))).expanduser().resolve()
     requests=prepare(root,rows)
     for raw in requests:
         if raw: print(raw.decode())
