@@ -14,6 +14,42 @@ el('total').textContent=out.results.length;el('verified').textContent=v;el('cont
 }catch(e){el('status').textContent=e.message;}finally{busy(false);}};
 el('run').onclick=()=>runVerification(false);
 el('isolated').onclick=()=>runVerification(true);
+
+function renderTopologyGraph(parent,d,caseId){
+ const make=(tag,txt,p)=>{const n=document.createElement(tag);n.textContent=txt;p.append(n);return n;};
+ const box=make('section','',parent);box.className='graphbox';
+ make('h3','Captured Kubernetes topology',box);
+ make('p','Aliases only. Name-backed ownership and container membership are not runtime traffic dependencies.',box);
+ const tools=make('div','',box);tools.className='graph-tools';
+ const filter=make('select','',tools);filter.setAttribute('aria-label','Resource type');
+ const kinds=[...new Set(d.nodes.map(n=>n.kind))];for(const k of ['All resources',...kinds])make('option',k,filter);
+ const search=make('input','',tools);search.type='search';search.placeholder='Search resource alias';search.setAttribute('aria-label','Search resource alias');
+ const button=(label,fn)=>{const b=make('button',label,tools);b.type='button';b.onclick=fn;return b;};
+ const viewport=make('div','',box);viewport.className='graphviewport';viewport.tabIndex=0;viewport.setAttribute('aria-label','Scrollable topology graph');
+ const ns='http://www.w3.org/2000/svg';
+ const svg=document.createElementNS(ns,'svg');svg.setAttribute('xmlns',ns);svg.setAttribute('role','group');svg.setAttribute('aria-label','Captured resource relationships');viewport.append(svg);
+ const detail=make('div','Select a node or relationship to inspect its captured metadata.',box);detail.className='graphdetail';
+ let zoom=1,selected=null,width=800,height=400;
+ function size(){svg.setAttribute('width',Math.round(width*zoom));svg.setAttribute('height',Math.round(height*zoom));}
+ function fit(){zoom=Math.min(1,Math.max(.15,(viewport.clientWidth-4)/width));size();viewport.scrollTo(0,0);}
+ button('Zoom +',()=>{zoom=Math.min(3,zoom*1.25);size();});button('Zoom −',()=>{zoom=Math.max(.15,zoom/1.25);size();});button('Fit width',fit);button('Reset',()=>{selected=null;filter.selectedIndex=0;search.value='';detail.textContent='Select a node or relationship.';draw();fit();});
+ function save(name,body,type){const u=URL.createObjectURL(new Blob([body],{type}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
+ button('Export JSON',()=>save('case-'+caseId+'-topology.json',JSON.stringify({scope:'captured alias relationships; not runtime dependencies',case:caseId,nodes:d.nodes,links:d.links},null,2),'application/json'));
+ button('Export SVG',()=>save('case-'+caseId+'-topology.svg',new XMLSerializer().serializeToString(svg),'image/svg+xml'));
+ function element(tag,attrs,text,p=svg){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(text!==null)n.textContent=text;p.append(n);return n;}
+ function inspect(title,obj){detail.replaceChildren();make('h4',title,detail);make('p','Captured metadata only; original source pointers are not supplied by this diagnostic endpoint.',detail);make('pre',JSON.stringify(obj,null,2),detail);}
+ function draw(){
+ svg.replaceChildren();const query=search.value.toLowerCase().trim();const matches=d.nodes.filter(n=>(filter.selectedIndex===0||n.kind===filter.value)&&(!query||(n.id+' '+n.kind).toLowerCase().includes(query)));const ids=new Set(matches.map(n=>n.id));const visible=new Set(ids);for(const l of d.links)if(ids.has(l.from)||ids.has(l.to)){visible.add(l.from);visible.add(l.to);}
+ const nodes=d.nodes.filter(n=>visible.has(n.id));const edges=d.links.filter(l=>visible.has(l.from)&&visible.has(l.to));const order=['Container','Pod','ReplicaSet','Deployment','Service'];const groups=[...new Set(nodes.map(n=>n.kind))].sort((a,b)=>(order.indexOf(a)<0?99:order.indexOf(a))-(order.indexOf(b)<0?99:order.indexOf(b)));width=Math.max(320,groups.length*230+30);height=Math.max(180,...groups.map(k=>nodes.filter(n=>n.kind===k).length*64+80));svg.setAttribute('viewBox','0 0 '+width+' '+height);size();element('rect',{width,height,fill:'#0b1220'},null);
+ const pos=new Map();groups.forEach((k,col)=>{element('text',{x:25+col*230,y:28,fill:'#5eead4','font-size':15,'font-family':'system-ui'},k);nodes.filter(n=>n.kind===k).forEach((n,i)=>pos.set(n.id,[25+col*230,48+i*64]));});
+ if(!nodes.length)element('text',{x:20,y:80,fill:'#e5edf7'},'No matching resources');
+ const active=new Set(selected?[selected]:[]);for(const l of edges)if(l.from===selected||l.to===selected){active.add(l.from);active.add(l.to);}
+ for(const l of edges){const a=pos.get(l.from),b=pos.get(l.to);if(!a||!b)continue;const x1=a[0]+90,y1=a[1]+22,x2=b[0]+90,y2=b[1]+22;const path='M '+x1+' '+y1+' C '+(x1+x2)/2+' '+y1+' '+(x1+x2)/2+' '+y2+' '+x2+' '+y2;const hot=l.from===selected||l.to===selected;const line=element('path',{d:path,fill:'none',stroke:hot?'#5eead4':'#607d9a','stroke-width':hot?3:1.5,opacity:selected&&!hot?.25:1},null);element('title',{},l.from+' → '+l.to+' · '+l.type,line);const hit=element('path',{d:path,fill:'none',stroke:'transparent','stroke-width':14,tabindex:0,role:'button','aria-label':l.from+' to '+l.to+' '+l.type},null);hit.addEventListener('click',()=>inspect('Relationship: '+l.type,l));hit.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inspect('Relationship: '+l.type,l);}});}
+ for(const n of nodes){const [x,y]=pos.get(n.id);const g=element('g',{tabindex:0,role:'button','aria-label':n.kind+' '+n.id,opacity:selected&&!active.has(n.id)?.35:1},null);element('rect',{x,y,width:180,height:44,rx:8,fill:'#20344a',stroke:n.id===selected?'#5eead4':'#526b86','stroke-width':n.id===selected?3:1},null,g);element('text',{x:x+10,y:y+27,fill:'#e5edf7','font-size':13,'font-family':'system-ui'},n.id,g);const choose=()=>{selected=n.id;inspect(n.kind+' '+n.id,{node:n,relationships:d.links.filter(l=>l.from===n.id||l.to===n.id),observations:d.observations.filter(o=>o.entity===n.id||o.alias===n.id)});draw();};g.addEventListener('click',choose);g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();}});}
+ }
+ filter.onchange=search.oninput=()=>{selected=null;detail.textContent='Select a resource.';draw();fit();};draw();fit();
+}
+
 el('diagnose').onclick=async()=>{busy(true);el('diagstatus').textContent='Analyzing local captures…';try{const d=await request('/api/cases/'+el('case').value+'/diagnostics');const coverage=el('diagcoverage');coverage.replaceChildren();
 const add=(tag,value,parent,cls)=>{const n=document.createElement(tag);n.textContent=String(value);if(cls)n.className=cls;parent.append(n);return n;};
 const tiles=add('div','',coverage,'diagnostic-grid');
@@ -21,6 +57,7 @@ for(const [label,value] of [['State observations',d.coverage.state_observations]
 add('p','Keyword counts may overlap; missing captures do not establish absence of problems.',coverage,'note');
 const kinds=new Map(d.nodes.map(n=>[n.id,n.kind]));const topo=el('topology');topo.replaceChildren();
 add('p','Captured resource relationships only; not proof of runtime dependencies or root cause.',topo,'note');
+renderTopologyGraph(topo,d,el('case').value);
 const search=add('input','',topo);search.type='search';search.placeholder='Filter resource relationships';search.setAttribute('aria-label','Filter resource relationships');
 const count=add('p','',topo,'note');const rows=add('div','',topo,'topology-rows');
 function draw(){rows.replaceChildren();const query=search.value.toLowerCase().trim();let shown=0;for(const link of d.links){const from=(kinds.get(link.from)||'Resource')+' '+link.from,to=(kinds.get(link.to)||'Resource')+' '+link.to;const relation=String(link.type||link.kind||link.relation||'Captured relationship');if(query&&!(from+' '+to+' '+relation).toLowerCase().includes(query))continue;shown++;const row=add('div','',rows,'topology-row');add('span',from,row,'topology-node');add('span','→',row,'topology-arrow');add('span',to,row,'topology-node');const detail=add('details','',row,'topology-detail');add('summary',relation,detail);add('pre',JSON.stringify(link,null,2),detail);}count.textContent=shown+' of '+d.links.length+' captured relationships';if(!shown)add('p','No matching relationships.',rows);}
