@@ -3,6 +3,7 @@ No file access, model calls, or automatic export of identity mappings.
 """
 import hashlib
 import json
+from strict_json import loads
 from projection_contract import validate
 from benchmark_sanitizer import project_metrics, project_kubernetes, project_logs, project_ownership
 
@@ -27,5 +28,5 @@ def assemble(*,kubernetes=None,metrics=None,logs=None,resources=None):
 def checked_payload(payload,digest):
     if not isinstance(payload,bytes) or hashlib.sha256(payload).hexdigest()!=digest:
         raise ValueError("Projection integrity mismatch")
-    document=json.loads(payload)
+    document=loads(payload)
     return validate(document)
