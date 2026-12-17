@@ -53,6 +53,8 @@ def main():
     except Exception as error:
         print("MCP check failed:", type(error).__name__)
         return 1
+    if providers and passed is None:
+        return 2
     if providers:
         print("Paired checks passed" if passed else "Paired checks did not complete successfully")
     else:

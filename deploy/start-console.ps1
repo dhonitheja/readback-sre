@@ -33,7 +33,8 @@ try {
     }
     if ($CheckProviders) {
         & $pythonExe (Join-Path $PSScriptRoot '..\check_local_mcp.py') --providers
-        if ($LASTEXITCODE -ne 0) { throw "Provider check cancelled or failed. See the diagnostic above." }
+        if ($LASTEXITCODE -eq 2) { return }
+        if ($LASTEXITCODE -ne 0) { throw "Provider check failed. See the diagnostic above." }
         return
     }
     if ($CheckMcp) {

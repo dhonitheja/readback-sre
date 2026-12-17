@@ -92,13 +92,33 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                 patch("paired_mcp.getpass.getpass", side_effect=["sk-ant-test", "sk-test", "sk-ant-test"]), \
                 patch("builtins.input", return_value="no"), patch("paired_mcp.post") as send:
             self.assertIsNone(runner.interactive_pair())
-            self.assertIsNone(runner.interactive_pair())
             send.assert_not_called()
 
     def test_no_redirected_key_entry(self):
         with patch("paired_mcp.sys.stdin.isatty", return_value=False), patch("paired_mcp.getpass.getpass") as prompt:
-            self.assertIsNone(runner.interactive_pair())
+            with self.assertRaises(runner.ProviderSetupError):
+                runner.interactive_pair()
             prompt.assert_not_called()
+
+    def test_retry_only_bad_key_and_confirmation(self):
+        with patch.dict(runner.os.environ, {}, clear=True), patch("paired_mcp.sys.stdin.isatty", return_value=True), \
+                patch("paired_mcp.getpass.getpass", side_effect=["sk-test", "sk-wrong", "sk-ant-demo"]) as prompt, \
+                patch("builtins.input", side_effect=["send", "SEND"]) as confirm:
+            pair = runner.interactive_pair()
+            self.assertEqual(pair["claude"][0], "sk-ant-demo")
+            self.assertEqual(prompt.call_count, 3)
+            self.assertEqual(confirm.call_count, 2)
+
+    def test_invalid_key_is_redacted(self):
+        with patch.dict(runner.os.environ, {}, clear=True), patch("builtins.print") as output, \
+                patch("paired_mcp.getpass.getpass", return_value="private-value"):
+            with self.assertRaises(runner.ProviderSetupError):
+                runner.read_provider_key("openai", "OPENAI_API_KEY")
+            self.assertNotIn("private-value", str(output.call_args_list))
+
+    def test_empty_key_cancels(self):
+        with patch.dict(runner.os.environ, {}, clear=True), patch("paired_mcp.getpass.getpass", return_value=""):
+            self.assertIsNone(runner.read_provider_key("openai", "OPENAI_API_KEY"))
 
     def test_openai_changed_args(self):
         body = runner.begin("openai", {"target":"current","expected":"Running"})

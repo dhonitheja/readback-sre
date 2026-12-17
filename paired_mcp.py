@@ -28,31 +28,56 @@ DEFAULT_PAIR = {"openai": ("OPENAI_API_KEY", "OPENAI_MODEL", "gpt-4.1-mini"),
                 "claude": ("ANTHROPIC_API_KEY", "CLAUDE_MODEL", "claude-haiku-5-5")}
 
 
+class ProviderSetupError(Exception):
+    """Safe local diagnostics. Never include user input."""
+
+
+def read_provider_key(provider, variable):
+    configured = os.getenv(variable)
+    prefix = "sk-ant-" if provider == "claude" else "sk-"
+    for attempt in range(3):
+        if configured and attempt == 0:
+            print(f"Using {variable} from this session.")
+            key = configured.strip()
+        else:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                key = getpass.getpass(f"{provider} API key (hidden, Enter cancels): ").strip()
+            if not key:
+                print(f"Empty {provider} key. Cancelled before sending.")
+                return None
+        if not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key):
+            print(f"{provider} key contains spaces or control characters. Paste only the key.")
+        elif (key.startswith("sk-ant-") != (provider == "claude") or
+              not key.startswith(prefix) or len(key) <= len(prefix)):
+            print(f"Expected {provider} key prefix {prefix}. Check the provider and omit quotes.")
+        else:
+            return key
+    raise ProviderSetupError(f"{provider} key format check failed after three attempts.")
+
+
 def interactive_pair():
     if not sys.stdin.isatty():
-        print("Use an interactive terminal for hidden input.")
-        return None
+        raise ProviderSetupError("Use an interactive terminal for hidden input.")
     pair = {}
     for provider, (variable, model_var, default) in DEFAULT_PAIR.items():
         model = os.getenv(model_var) or default
         if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}", model):
-            print("Invalid model setting", model_var)
-            return None
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            key = (os.getenv(variable) or getpass.getpass(f"{provider} API key (hidden): ")).strip()
-        if not key or not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key):
-            print("Invalid key input for", provider)
-            return None
-        if key.startswith("sk-ant-") != (provider == "claude") or (provider == "openai" and not key.startswith("sk-")):
-            print("Check the provider key for", provider)
+            raise ProviderSetupError(f"Invalid model setting. Check {model_var}.")
+        key = read_provider_key(provider, variable)
+        if key is None:
             return None
         pair[provider] = (key, model)
     print("Models:", pair["openai"][1], "and", pair["claude"][1])
     print("Up to 12 billable requests. Shares demo aliases, phase claims, verdicts and random references.")
-    if input("Type SEND to proceed or Enter to cancel: ").strip() != "SEND":
-        return None
-    return pair
+    while True:
+        decision = input("Type SEND to proceed or Enter to cancel: ").strip()
+        if decision == "SEND":
+            return pair
+        if decision.lower() in ("", "no", "n", "cancel", "quit", "stop"):
+            print("Provider requests declined at confirmation.")
+            return None
+        print("Confirmation not recognized. Only uppercase SEND authorizes requests.")
 
 
 def post(provider, body, credentials=None):
@@ -251,10 +276,17 @@ async def run(token, send, interactive=False):
         for provider in ([None, *providers] if send else [None]):
             if provider and interactive and not pair:
                 print("Local MCP checks: 3/3 passed")
-                pair = interactive_pair()
-                if not pair:
-                    print("External test cancelled. No provider requests sent.")
+                try:
+                    pair = interactive_pair()
+                except ProviderSetupError as error:
+                    print(error, "No provider requests sent.")
                     return False
+                except (EOFError, getpass.GetPassWarning, OSError):
+                    print("Private input unavailable. Run in an interactive terminal. No provider requests sent.")
+                    return False
+                if pair is None:
+                    print("No provider requests sent.")
+                    return None
             matches = 0
             for phase, stale in CASES:
                 try:
