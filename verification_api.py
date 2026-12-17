@@ -9,7 +9,7 @@ from kubernetes_logs import verify_log_claim
 from prometheus_evidence import verify_metric
 import subprocess
 from starlette.concurrency import run_in_threadpool
-from live_evidence import retrieve_live, verify_live_named
+from live_evidence import retrieve_live, verify_live_named, discover_resources
 import json
 from strict_json import loads
 import os
@@ -34,12 +34,27 @@ async def console(request: Request):
         raise HTTPException(403,"Invalid host")
     return HTMLResponse(HTML,headers={"Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'","X-Content-Type-Options":"nosniff"})
 
-@app.get("/v1/audit/history")
-async def audit_history(request: Request):
+def authorize(request: Request):
     if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
         raise HTTPException(403,"Invalid host")
     if not secrets.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
         raise HTTPException(401,"Authorization required")
+
+@app.get("/v1/resources")
+async def resources(request: Request):
+    authorize(request)
+    if request.url.query:
+        raise HTTPException(422, "Discovery uses operator configuration only")
+    try:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(await run_in_threadpool(discover_resources),
+                            headers={"Cache-Control": "no-store"})
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+        raise HTTPException(503, "Resource discovery unavailable") from None
+
+@app.get("/v1/audit/history")
+async def audit_history(request: Request):
+    authorize(request)
     try:
         from fastapi.responses import JSONResponse
         return JSONResponse(await run_in_threadpool(history),headers={"Cache-Control":"no-store"})
@@ -53,10 +68,7 @@ async def audit_history(request: Request):
 @app.post("/v1/verify/trusted")
 @app.post("/v1/verify")
 async def verify(request: Request):
-    if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
-        raise HTTPException(403,"Invalid host")
-    if not secrets.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
-        raise HTTPException(401,"Authorization required")
+    authorize(request)
     if request.headers.get("content-type","").split(";")[0].strip().lower()!="application/json":
         raise HTTPException(415,"JSON required")
     body=bytearray()

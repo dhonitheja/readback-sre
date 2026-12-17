@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Readback SRE | Verification console</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;margin:0;background:#0a1019;color:#eef4fd;font:15px/1.5 system-ui}
+main,header{width:min(1140px,94%);margin:auto;padding:22px 0}
+header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #293545;font-weight:650;font-size:18px}
+header span:last-child{margin-left:auto}small,p,label,th{color:#a7b8cf}small,th{font-size:13px}
+i{font-style:normal;background:#66e6c5;color:#06271e;border-radius:9px;padding:4px 10px}
+h1,h2,p{margin:0 0 12px}h1{font-size:clamp(24px,4vw,34px);letter-spacing:-1px}h2{font-size:18px}
+section,.stat{background:#121c2a;border:1px solid #283649;border-radius:14px;padding:20px;min-width:0}
+.grid,#stats{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+#stats{grid-template-columns:repeat(4,1fr)}.stat strong{display:block;font-size:25px}
+input,select,textarea,button{font:inherit;background:#0b1420;color:#eef4fd;border:1px solid #40516a;border-radius:7px;padding:10px;max-width:100%}
+label{display:block;font-size:14px;margin:10px 0}input,select,textarea{width:100%;margin-top:4px}
+.row label{flex:1 1 180px;margin:0}.row input{margin:0}
+button,summary{cursor:pointer;font-weight:600}button:hover{border-color:#66e6c5}button:disabled{opacity:.5;cursor:wait}
+.primary{background:#66e6c5;color:#072820;border:none}#verify{width:100%;margin:14px 0}
+summary{color:#93c6ff}details{margin:10px 0}
+pre,textarea{font:13px/1.6 monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#09121e;padding:14px;border-radius:8px}
+pre{max-height:320px;overflow:auto}textarea{min-height:240px}
+.VERIFIED{color:#66e6c5}.CONTRADICTED{color:#ff9292}.INSUFFICIENT_TELEMETRY,.UNSUPPORTED,.LITERAL_PRESENT{color:#ffcd85}
+#verdict{font-weight:700;overflow-wrap:anywhere;font-size:20px;margin:14px 0}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{text-align:left;padding:10px 8px;border-bottom:1px solid #283649;vertical-align:top}
+td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:block;margin-top:8px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}#stats{grid-template-columns:1fr 1fr;gap:8px}section,.stat{padding:14px}}
+</style></head><body>
+<header><i>✓</i> Readback SRE <span><small>LOCAL &nbsp; / &nbsp; READ ONLY</small></span></header>
+<main><h1>Verification console</h1>
+<section>
+<div class="row"><label>Local API bearer token<input id="token" type="password" autocomplete="off" placeholder="Kept in this tab only"></label>
+<button class="primary" id="connect">Load resources</button><button id="refresh">Refresh audit</button><button id="clear">Disconnect</button></div>
+<small id="discovery" role="status">Enter the token to discover Kubernetes resources.</small>
+<small id="status" role="status">Audit history has not been loaded.</small>
+</section>
+<div id="stats"></div>
+<div class="grid"><section><h2>Verify a claim</h2>
+<label>Claim type<select id="source">
+<option value="phase">Pod phase</option><option value="pod_restart_count">Pod restart count</option>
+<option value="controller_parent">Controller ownership</option><option value="metric">Prometheus sample</option>
+<option value="logs">Log indicator</option></select></label>
+<div id="guided"><div id="fields"></div><p id="hint"></p></div>
+<button id="mode">Edit JSON</button>
+<label hidden id="editor" style="display:none">One claim in JSON<textarea id="claim" spellcheck="false"></textarea></label>
+<button class="primary" id="verify">Verify against live evidence</button>
+<small id="message" role="alert"></small>
+</section>
+<section><h2>Evidence result</h2>
+<div id="verdict" aria-live="polite"></div><p id="scope">Submit a claim to see its verdict and evidence hashes.</p>
+<details id="receipt" hidden><summary>Capture and audit receipt</summary><pre id="result"></pre></details>
+<hr style="border:1px solid #283649;margin:24px 0">
+<h2>Claude &amp; Gemini</h2>
+<p>Review the guided claim before sharing it with an MCP client. The prompt includes resource identifiers. Nothing is sent automatically.</p>
+<details><summary>Preview MCP prompt</summary><pre id="prompt"></pre></details>
+</section></div>
+<section><div class="row"><h2>Audit history</h2><label><input type="search" id="filter" aria-label="Filter audit records" placeholder="Search latest 100 by verdict, source, ID or hash"></label></div>
+<div class="scroll"><table><thead><tr><th>Time</th><th>Source</th><th>Verdicts</th><th>Latency</th><th>Record</th></tr></thead><tbody id="records"></tbody></table></div>
+<small>Expand a record to inspect hashes. Chain checks cannot detect a complete rewrite or truncation.</small></section>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id);
+const units={kube_pod_container_status_restarts_total:"count",container_memory_working_set_bytes:"bytes",container_cpu_usage_seconds_total:"seconds"};
+let inventory=[], records=[], advanced=false, busy=false;
+function add(parent,tag,text,cls=""){
+  const node=document.createElement(tag);
+  node.textContent=text;
+  node.className=cls;
+  parent.append(node);
+  return node;
+}
+function field(id,label,options,initial=""){
+  const wrap=add($("fields"),"label",label);
+  const el=add(wrap,options?"select":"input","");
+  el.id=id;
+  if(options){
+    for(const [key,value] of options) el.add(new Option(value,key));
+    if(!options.length) el.add(new Option("No selection available",""));
+  }else{
+    el.type="number";el.step="any";el.value=initial;
+  }
+  return el;
+}
+const choices=list=>list.map(x=>[x,x]);
+const selected=id=>inventory[$(id).value];
+function fields(){
+  const type=$("source").value, owner=type==="controller_parent";
+  const old=$("resource")?.value;
+  $("fields").replaceChildren();
+  const options=kinds=>inventory.flatMap(({resource:r},i)=>kinds.includes(r.kind)?[[i,r.kind+" / "+r.name]]:[]);
+  const select=field("resource",owner?"Child resource":"Pod",options(owner?["Pod","ReplicaSet"]:["Pod"]));
+  if(old && [...select.options].some(o=>o.value===old)) select.value=old;
+  select.onchange=fields;
+  const item=selected("resource");
+  if(item) add($("fields"),"small","UID "+item.resource.uid);
+  let hint="Verification checks the selected UID against a fresh capture.";
+  if(owner) field("parent","Expected direct controller",options([item?.resource.kind==="Pod"?"ReplicaSet":"Deployment"]));
+  if(type==="phase") field("phase","Expected phase",choices(["Running","Pending","Succeeded","Failed","Unknown"]));
+  if(type==="pod_restart_count") field("count","Expected restarts across regular containers",null,0);
+  if(type==="metric"||type==="logs") field("container","Container",choices(item?.containers||[]));
+  if(type==="metric"){
+    field("metric","Metric and unit",Object.entries(units).map(([m,u])=>[m,m+" ("+u+")"]));
+    field("timestamp","Original sample time in Unix seconds",null);
+    field("value","Expected value",null);
+    hint="Prometheus matches labels and exact sample time. This check does not bind the pod UID.";
+  }
+  if(type==="logs"){
+    field("indicator","Indicator",choices(["error","timeout","oom","connection_refused"]));
+    field("window","Lookback in seconds (1–3600)",null,300);
+    hint="Only the current container excerpt is checked. A missing match is inconclusive.";
+  }
+  $("hint").textContent=hint;
+  preview();
+}
+function number(id,min=-Infinity,max=Infinity,integer=false){
+  const n=$(id).valueAsNumber;
+  if(!Number.isFinite(n)||n<min||n>max||(integer&&!Number.isSafeInteger(n))) throw Error("Enter a valid "+id+".");
+  return n;
+}
+function build(){
+  const type=$("source").value, resource=selected("resource")?.resource;
+  if(!resource) throw Error("Load and select a resource or use JSON.");
+  const {namespace,name,uid}=resource;
+  if(type==="controller_parent"){
+    const expected=selected("parent")?.resource;
+    if(!expected) throw Error("Select a direct controller.");
+    return [{source:"ownership",resource,predicate:type,expected},"verify_controller",
+      {namespace,child_kind:resource.kind,child_name:name,child_uid:uid,parent_kind:expected.kind,parent_name:expected.name,parent_uid:expected.uid}];
+  }
+  if(type==="phase"||type==="pod_restart_count"){
+    const expected=type==="phase"?$("phase").value:number("count",0,Infinity,true);
+    return [{source:"kubernetes",resource,predicate:type,expected},"verify_pod",{namespace,name,uid,predicate:type,expected}];
+  }
+  const base={namespace,pod:name,container:$("container").value};
+  if(!base.container) throw Error("Select a container.");
+  if(type==="logs") return [{...base,uid,indicator:$("indicator").value,since_seconds:number("window",1,3600,true)},"verify_log_claim"];
+  const metric=$("metric").value;
+  return [{...base,metric,unit:units[metric],timestamp:number("timestamp",0.001,Date.now()/1000),expected:number("value")},"verify_metric_sample"];
+}
+function preview(){
+  $("message").textContent="";
+  $("verdict").textContent="";$("receipt").hidden=true;$("result").textContent="";
+  $("scope").textContent="Submit a claim to see its verdict and evidence hashes.";
+  try{
+    if(advanced) throw Error("Switch to guided mode for an MCP prompt.");
+    const [claim,tool,args]=build();
+    $("prompt").textContent="Use Readback SRE tool "+tool+" with these arguments "+JSON.stringify(args||claim,null,2)+
+      "\nReport the exact verdict, scope and evidence_input_sha256. If the tool fails, report unavailable. Do not infer cause or take action.";
+  }catch(e){$("prompt").textContent=e.message}
+}
+function mode(on){
+  advanced=on;
+  $("guided").hidden=on;
+  $("editor").hidden=!on;
+  $("editor").style.display=on?"block":"none";
+  $("mode").textContent=on?"Use guided form":"Edit JSON";
+  if(on){
+    try{$("claim").value=JSON.stringify(build()[0],null,2)}
+    catch{$("claim").value="{}"}
+  }
+  preview();
+}
+async function request(path,body){
+  const token=$("token").value.trim();
+  if(!token) throw Error("Enter the local bearer token.");
+  const opts={headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(70000)};
+  if(body){opts.method="POST";opts.headers["Content-Type"]="application/json";opts.body=body}
+  const response=await fetch(path,opts);
+  if(!response.ok) throw Error(response.status===401?"Token rejected.":(await response.json()).detail||"Request failed.");
+  return response.json();
+}
+function render(){
+  const q=$("filter").value.trim().toLowerCase(),table=$("records");
+  table.replaceChildren();
+  for(const r of records.filter(r=>JSON.stringify(r).toLowerCase().includes(q))){
+    const row=add(table,"tr","");
+    add(row,"td",new Date(r.timestamp*1000).toLocaleString());
+    add(row,"td",r.source.split("/").pop());
+    const cell=add(row,"td","");
+    for(const v of r.results) add(cell,"div",v.verdict,v.verdict);
+    add(row,"td",(r.elapsed_seconds*1000).toFixed(1)+" ms");
+    const details=add(add(row,"td",""),"details","");
+    add(details,"summary",r.id.slice(0,10));
+    add(details,"pre",JSON.stringify(r,null,2));
+  }
+  if(!table.children.length) add(add(table,"tr",""),"td","No matching records").colSpan=5;
+}
+function stats(data){
+  records=data?.records||[];render();
+  $("stats").replaceChildren();
+  for(const [label,key] of [["Requests",""],["Verified","VERIFIED"],["Contradicted","CONTRADICTED"],["Insufficient telemetry","INSUFFICIENT_TELEMETRY"]]){
+    const box=add($("stats"),"div","","stat");add(box,"small",label);
+    add(box,"strong",data?.state==="valid"?(key?data.verdicts[key]||0:data.count):"—",key);
+  }
+}
+async function refresh(){
+  stats(null);
+  try{
+    const data=await request("/v1/audit/history");stats(data);
+    $("status").textContent=data.state==="valid"?"Audit chain valid · Mean request time "+(data.mean_seconds*1000).toFixed(1)+" ms":"Audit "+data.state;
+  }catch(e){$("status").textContent="Audit unavailable. "+e.message}
+}
+function clearSession(){
+  inventory=[];records=[];$("fields").replaceChildren();$("claim").value="";$("filter").value="";
+  mode(false);fields();stats(null);$("status").textContent="Audit not loaded.";$("discovery").textContent="Resources not loaded.";
+}
+function action(id,fn){
+  $(id).onclick=async()=>{
+    if(busy)return;
+    busy=true;
+    const controls=document.querySelectorAll("button,input,select,textarea");
+    controls.forEach(c=>c.disabled=true);
+    try{await fn()}catch(e){$("message").textContent=e.message}
+    finally{controls.forEach(c=>c.disabled=false);busy=false}
+  };
+}
+action("connect",async()=>{
+  clearSession();$("discovery").textContent="Discovering resources…";
+  try{
+    const data=await request("/v1/resources");
+    inventory=data.resources;fields();
+    $("discovery").textContent=data.namespace+" · "+inventory.length+" resources · "+new Date(data.finished_unix*1000).toLocaleString();
+  }catch(e){$("discovery").textContent=e.message+" Check the reader configuration or use JSON."}
+  await refresh();
+});
+action("refresh",refresh);
+action("verify",async()=>{
+  preview();
+  const source=$("source").value;
+  const route=["metric","logs"].includes(source)?source:"named";
+  const raw=advanced?$("claim").value:JSON.stringify(build()[0]);
+  if(advanced) JSON.parse(raw);
+  $("scope").textContent="Collecting evidence…";
+  try{
+    const response=await request("/v1/verify/live/"+route,'{"claims":['+raw+']}');
+    const verdict=response.results[0].verdict;
+    $("verdict").className=verdict;$("verdict").textContent=verdict;
+    $("scope").textContent=response.scope;$("receipt").hidden=false;
+    $("result").textContent=JSON.stringify(response,null,2);
+    await refresh();
+  }catch(e){$("scope").textContent="No verdict returned.";throw e}
+});
+$("mode").onclick=()=>mode(!advanced);
+$("source").onchange=()=>{fields();mode(false)};
+$("fields").oninput=preview;$("claim").oninput=preview;
+$("filter").oninput=render;$("token").oninput=clearSession;
+$("clear").onclick=()=>{$("token").value="";clearSession()};
+fields();stats(null);
+</script></body></html>
