@@ -230,13 +230,17 @@ el('syntheticfiles').onchange=async()=>{
 };
 
 function chatBubble(role,message){const n=document.createElement('div');n.className='bubble '+role;n.textContent=message;el('chatlog').append(n);while(el('chatlog').children.length>40)el('chatlog').firstChild.remove();el('chatlog').scrollTop=el('chatlog').scrollHeight;return n;}
-let chatting=false;
+let chatting=false, previousIntent=null;
+el('case').addEventListener('change',()=>{previousIntent=null;});
+el('newchat').onclick=()=>{if(!chatting){previousIntent=null;el('chatlog').replaceChildren();chatBubble('assistant','New conversation. Ask about the selected incident.');}};
 async function chatSend(message){
  if(chatting||!message.trim())return;
  chatting=true;el('chatsend').disabled=true;
  const i=el('case').value;chatBubble('user',message);const reply=chatBubble('assistant','Case '+i+' · Checking local evidence…');
  try{
- const q=message.toLowerCase();
+ let q=message.toLowerCase(), mode='deterministic';
+ if(el('aichat').checked){const routed=await request('/api/chat/intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:message,previous:previousIntent})});previousIntent=routed.intent;mode=routed.mode;q=({summary:'summary',findings:'findings',checks:'checks',root_cause:'root cause',help:'help'})[routed.intent];}
+
  if(!/summary|summarize|finding|verified|check|recommend|root cause|incident|evidence/.test(q)){reply.textContent='I can summarize the selected incident, list verified findings, suggest investigation checks, or explain root-cause limitations. Arbitrary AI questions are not supported in this local mode.';return;}
  const d=await request('/api/cases/'+i+'/grounded',{method:'POST',headers:{'Content-Type':'application/json'},body:'null'});
  const g=d.grounded_report;
@@ -247,7 +251,7 @@ async function chatSend(message){
  else if(/check|recommend/.test(q))answer+='Suggested checks (not executed):\n'+checks;
  else if(/finding|verified|evidence/.test(q))answer+='Verified projected signals: '+g.verified_count+'/'+g.available_count+'\n'+findings;
  else answer+='Verified projected signals: '+g.verified_count+'/'+g.available_count+'\n'+findings+'\n\nSuggested checks:\n'+checks;
- reply.textContent=answer+'\n\nScope: deterministic evidence review; independent accuracy and root cause not established.';
+ reply.textContent=answer+'\n\nScope: '+mode+' intent routing; deterministic evidence review; independent accuracy and root cause not established.';
  }catch(e){reply.textContent='Case '+i+' · Evidence unavailable. '+e.message;}
  finally{chatting=false;el('chatsend').disabled=false;el('chatlog').scrollTop=el('chatlog').scrollHeight;}
 }
