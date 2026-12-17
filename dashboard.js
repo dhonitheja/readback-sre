@@ -231,11 +231,11 @@ el('syntheticfiles').onchange=async()=>{
 
 function chatBubble(role,message){const n=document.createElement('div');n.className='bubble '+role;n.textContent=message;el('chatlog').append(n);while(el('chatlog').children.length>40)el('chatlog').firstChild.remove();el('chatlog').scrollTop=el('chatlog').scrollHeight;return n;}
 let chatting=false, previousIntent=null;
-el('case').addEventListener('change',()=>{previousIntent=null;});
+el('case').addEventListener('change',()=>{previousIntent=null;el('chatlog').replaceChildren();chatBubble('assistant','Incident changed. Start a new investigation.');});
 el('newchat').onclick=()=>{if(!chatting){previousIntent=null;el('chatlog').replaceChildren();chatBubble('assistant','New conversation. Ask about the selected incident.');}};
 async function chatSend(message){
  if(chatting||!message.trim())return;
- chatting=true;el('chatsend').disabled=true;
+ chatting=true;el('chatsend').disabled=true;el('case').disabled=true;
  const i=el('case').value;chatBubble('user',message);const reply=chatBubble('assistant','Case '+i+' · Checking local evidence…');
  try{
  let q=message.toLowerCase(), mode='deterministic';
@@ -244,16 +244,32 @@ async function chatSend(message){
  if(!/summary|summarize|finding|verified|check|recommend|root cause|incident|evidence/.test(q)){reply.textContent='I can summarize the selected incident, list verified findings, suggest investigation checks, or explain root-cause limitations. Arbitrary AI questions are not supported in this local mode.';return;}
  const d=await request('/api/cases/'+i+'/grounded',{method:'POST',headers:{'Content-Type':'application/json'},body:'null'});
  const g=d.grounded_report;
- const findings=g.findings.map(f=>'- '+f.text).join('\n')||'No verified findings available.';
- const checks=d.recommended_checks.map(c=>'- '+c.recommended_check).join('\n')||'No suggested checks available.';
- let answer='Case '+i+' · Local evidence\n\n';
- if(q.includes('root cause'))answer+='Root cause is not established by the available captures. The following observations are not proof of causation.\n'+findings;
- else if(/check|recommend/.test(q))answer+='Suggested checks (not executed):\n'+checks;
- else if(/finding|verified|evidence/.test(q))answer+='Verified projected signals: '+g.verified_count+'/'+g.available_count+'\n'+findings;
- else answer+='Verified projected signals: '+g.verified_count+'/'+g.available_count+'\n'+findings+'\n\nSuggested checks:\n'+checks;
- reply.textContent=answer+'\n\nScope: '+mode+' intent routing; deterministic evidence review; independent accuracy and root cause not established.';
+ reply.replaceChildren();
+ function add(tag,txt,parent=reply){const n=document.createElement(tag);n.textContent=txt;parent.append(n);return n;}
+ add('h3','Case '+i+' · Investigation overview');
+ add('p','Evidence coverage: '+g.verified_count+'/'+g.available_count+' projected signals. Incident severity and root cause are not established.');
+ const multi=/analy[sz]e|explain|overview|summary|summarize|incident/.test(message.toLowerCase()) || (/evidence|finding/.test(message.toLowerCase())&&/check|recommend|next/.test(message.toLowerCase()));
+ if(multi||!/check|recommend/.test(q)){
+ add('h4','Verified observations');
+ for(const f of g.findings){
+ const card=add('details','');card.className='evidencecard';
+ add('summary',f.text,card);
+ add('p','Captured evidence reference (local only)',card);
+ add('pre',JSON.stringify(f.evidence,null,2),card);
+ }
+ if(!g.findings.length)add('p','No verified projected observations.');
+ }
+ if(multi||/check|recommend|summary|incident/.test(q)){
+ add('h4','Suggested investigation checks · not executed');
+ const list=add('ol','');
+ for(const c of d.recommended_checks)add('li',c.recommended_check,list);
+ }
+ add('p','Keyword matches can overlap; observations are not proof of causation.');
+ add('small','Routing: '+mode+' · Deterministic evidence review · Independent accuracy not established');
+ const topology=add('button','Open topology explorer');topology.type='button';topology.onclick=()=>{location.hash='topology';el('diagnose').click();};
+
  }catch(e){reply.textContent='Case '+i+' · Evidence unavailable. '+e.message;}
- finally{chatting=false;el('chatsend').disabled=false;el('chatlog').scrollTop=el('chatlog').scrollHeight;}
+ finally{chatting=false;el('chatsend').disabled=false;el('case').disabled=false;el('chatlog').scrollTop=el('chatlog').scrollHeight;}
 }
 el('chatform').onsubmit=e=>{e.preventDefault();const input=el('chatinput');if(!chatting){const value=input.value;input.value='';chatSend(value);}};
 document.querySelectorAll('[data-chat]').forEach(b=>b.onclick=()=>chatSend(b.dataset.chat));
