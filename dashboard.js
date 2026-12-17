@@ -168,3 +168,63 @@ el('benchmarkfile').onchange=async()=>{
  add('p','Latency and token totals are not included in this scoring report. No external calls are made by this viewer.');
  }catch(e){if(generation===benchmarkGeneration){box.replaceChildren();box.textContent=e.message;}}
 };
+
+let syntheticGeneration=0;
+el('syntheticfiles').onchange=async()=>{
+ const generation=++syntheticGeneration, box=el('syntheticresult');
+ box.textContent='Reading local reports…';
+ try{
+ const files=[...el('syntheticfiles').files];
+ if(!files.length){box.textContent='No synthetic reports loaded.';return;}
+ if(files.length>8||files.some(f=>f.size>2000000))throw Error('Choose up to eight reports, each at most 2 MB');
+ const reports=[];
+ const labels=['VERIFIED','CONTRADICTED','INSUFFICIENT_TELEMETRY','LITERAL_PRESENT','UNSUPPORTED','NOT_VERIFIABLE'];
+ const number=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
+ function ingest(d,name){
+ if(!Array.isArray(d.rows)||!d.rows.length||d.rows.length>300||typeof d.model!=='string'||!d.scope?.includes('synthetic'))throw Error('Invalid synthetic report: '+name);
+ const ids=new Set();
+ for(const r of d.rows){
+ if(typeof r.id!=='string'||ids.has(r.id)||!labels.includes(r.expected)||!labels.includes(r.readback)||!(labels.includes(r.judge)||r.judge===null)||!r.claim||typeof r.claim.predicate!=='string'||!['completed','inference_failed'].includes(r.status)||(r.status==='completed')!==(r.judge!==null))throw Error('Invalid claim row: '+name);
+ ids.add(r.id);
+ }
+ const rows=d.rows;
+ const gold=[...new Set(rows.map(r=>r.expected))];
+ function score(key){
+ const n=rows.length, non=rows.filter(r=>r.expected!=='VERIFIED');
+ const f1=gold.map(l=>{const tp=rows.filter(r=>r.expected===l&&r[key]===l).length;const fp=rows.filter(r=>r.expected!==l&&r[key]===l).length;const fn=rows.filter(r=>r.expected===l&&r[key]!==l).length;return 2*tp/(2*tp+fp+fn);});
+ return {accuracy:rows.filter(r=>r.expected===r[key]).length/n,macro_f1:f1.reduce((a,b)=>a+b,0)/gold.length,abstention:rows.filter(r=>['INSUFFICIENT_TELEMETRY','NOT_VERIFIABLE'].includes(r[key])).length/n,false_verified:non.length?non.filter(r=>r[key]==='VERIFIED').length/non.length:null};
+ }
+ function timing(key){const values=rows.map(r=>key==='readback'?r.readback_seconds:r.status==='completed'?r.usage?.elapsed_seconds:null).filter(number).sort((a,b)=>a-b);return {mean:values.length?values.reduce((a,b)=>a+b,0)/values.length:null,p95:values.length?values[Math.ceil(.95*values.length)-1]:null,samples:values.length};}
+ reports.push({name,model:d.model,rows,readback:score('readback'),judge:score('judge'),readback_time:timing('readback'),judge_time:timing('judge'),failures:rows.filter(r=>r.status==='inference_failed').length,tokens:d.tokens});
+ }
+ for(const f of files){const d=JSON.parse(await f.text());if(generation!==syntheticGeneration)return;
+ if(d.variants&&typeof d.variants==='object'){for(const k of ['schema','reverse_schema','plain_json'])ingest(d.variants[k],f.name+' / '+k);}
+ else ingest(d,f.name);}
+ box.replaceChildren();
+ function add(tag,value,parent=box){const n=document.createElement(tag);n.textContent=String(value);parent.append(n);return n;}
+ function table(headers,rows,parent=box){const wrap=add('div','',parent);wrap.style.overflowX='auto';const t=add('table','',wrap),head=add('tr','',add('thead','',t));headers.forEach(v=>add('th',v,head));const body=add('tbody','',t);for(const row of rows){const tr=add('tr','',body);row.forEach(v=>add('td',v,tr));}return t;}
+ const pct=v=>number(v)?(100*v).toFixed(1)+'%':'N/A', ms=v=>number(v)?(1000*v).toFixed(2):'N/A';
+ add('h3','Exploratory results · '+reports.length+' experiments');
+ add('p','Scores recomputed from imported rows. Timing is reported, not independently measured here. V4 uses routed evidence; comparisons are not identical-prompt experiments.');
+ const signature=r=>JSON.stringify(r.rows.map(x=>[x.id,x.expected,Object.keys(x.claim).sort().map(k=>[k,x.claim[k]])]).sort((a,b)=>a[0].localeCompare(b[0])));
+ if(reports.some(r=>signature(r)!==signature(reports[0])))add('p','Warning: claim sets differ. Do not compare scores directly.');
+ const summary=[];
+ for(const r of reports)for(const key of ['readback','judge']){const m=r[key],t=r[key+'_time'];summary.push({experiment:r.name,method:key,model:key==='judge'?r.model:'deterministic',claims:r.rows.length,...m,mean_ms:t.mean===null?null:t.mean*1000,p95_ms:t.p95===null?null:t.p95*1000,timing_samples:t.samples,failures:key==='judge'?r.failures:0});}
+ table(['Experiment','Method','Accuracy','Macro F1','Abstention','False verified','Mean ms','P95 ms','Failures'],summary.map(r=>[r.experiment,r.method,pct(r.accuracy),r.macro_f1.toFixed(3),pct(r.abstention),pct(r.false_verified),r.mean_ms===null?'N/A':r.mean_ms.toFixed(2),r.p95_ms===null?'N/A':r.p95_ms.toFixed(2),r.failures]));
+ add('h3','Accuracy and latency');
+ const max=Math.max(1,...summary.map(r=>r.mean_ms||0));
+ for(const r of summary){add('p',r.experiment+' · '+r.method+' · '+pct(r.accuracy)+' · '+(r.mean_ms===null?'N/A':r.mean_ms.toFixed(2)+' ms'));const a=add('progress','');a.max=1;a.value=r.accuracy;a.setAttribute('aria-label','Accuracy');if(r.mean_ms!==null){const b=add('progress','');b.max=max;b.value=r.mean_ms;b.setAttribute('aria-label','Mean latency');}}
+ const select=add('select','');select.setAttribute('aria-label','Select experiment');reports.forEach((r,i)=>{const o=add('option',r.name,select);o.value=i;});
+ const filter=add('select','');filter.setAttribute('aria-label','Filter claims');for(const [v,t] of [['all','All claims'],['wrong','Judge errors'],['risk','False verifications']]){const o=add('option',t,filter);o.value=v;}
+ const detail=add('div','');
+ function draw(){detail.replaceChildren();const r=reports[Number(select.value)];add('h3',r.model+' · '+r.rows.length+' claims',detail);
+ add('p','Reported tokens: '+(number(r.tokens?.prompt_tokens)?r.tokens.prompt_tokens:'N/A')+' input / '+(number(r.tokens?.output_tokens)?r.tokens.output_tokens:'N/A')+' output',detail);
+ const gold=[...new Set(r.rows.map(x=>x.expected))];const majority=Math.max(...gold.map(l=>r.rows.filter(x=>x.expected===l).length))/r.rows.length;add('p','Majority-class accuracy reference: '+pct(majority),detail);
+ for(const key of ['readback','judge']){add('h4',key+' confusion matrix',detail);const cols=[...labels,'FAILED'];table(['Expected / predicted',...cols],gold.map(l=>[l,...cols.map(c=>r.rows.filter(x=>x.expected===l&&(x[key]??'FAILED')===c).length)]),detail);}
+ const rows=r.rows.filter(x=>filter.value==='all'||(filter.value==='wrong'&&x.judge!==x.expected)||(filter.value==='risk'&&x.judge==='VERIFIED'&&x.expected!=='VERIFIED'));
+ add('h3','Claim explorer · '+rows.length+' rows',detail);table(['ID','Claim','Expected','Readback','Judge','Status'],rows.map(x=>[x.id,JSON.stringify(x.claim),x.expected,x.readback,x.judge??'FAILED',x.judge==='VERIFIED'&&x.expected!=='VERIFIED'?'FALSE VERIFICATION':x.status]),detail);
+ }
+ select.onchange=draw;filter.onchange=draw;draw();
+ const download=add('button','Export comparison summary');download.onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({scope:'untrusted imported synthetic results; not independent validation',summary},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='readback-synthetic-summary.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ }catch(e){if(generation===syntheticGeneration)box.textContent='Import failed: '+e.message;}
+};
