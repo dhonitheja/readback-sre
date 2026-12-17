@@ -57,3 +57,25 @@ def project_kubernetes(raw):
     if len(projection["observations"])>10000:
         raise ValueError("Too many Kubernetes observations")
     return projection,mapping
+
+
+def project_logs(raw):
+    """Counts lexical matches, not confirmed incidents. Mapping stays local."""
+    import json
+    import re
+    if not isinstance(raw,str) or len(raw)>2_000_000:
+        raise ValueError("Invalid log input size")
+    document=json.loads(raw)
+    if not isinstance(document,dict) or len(document)>1000:
+        raise ValueError("Unsupported log capture")
+    patterns={"timeout":r"\btimeout\b","connection_refused":r"\bconnection refused\b",
+              "oom":r"\b(?:oom|oomkilled|out of memory)\b","error":r"\berror\b"}
+    rows=[]
+    mapping={}
+    for key,value in document.items():
+        if not isinstance(value,str):
+            raise ValueError("Unsupported log stream")
+        alias="stream_"+str(len(mapping)+1)
+        mapping[alias]=key
+        rows.append({"stream":alias,"counts":{category:len(re.findall(pattern,value,re.I)) for category,pattern in patterns.items()}})
+    return {"schema":"restricted-log-counts-v1","observations":rows},mapping
