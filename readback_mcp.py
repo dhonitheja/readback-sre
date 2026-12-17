@@ -48,12 +48,17 @@ def verify_metric_sample(namespace: str, pod: str, container: str, metric: str, 
     """Verify an exact historical Prometheus sample, not a threshold or inferred rate."""
     return _request({"namespace":namespace,"pod":pod,"container":container,"metric":metric,"timestamp":timestamp,"unit":unit,"expected":expected},"/v1/verify/live/metric")
 
+def verify_log_claim(namespace: str, pod: str, uid: str, container: str, indicator: str, since_seconds: int) -> dict:
+    """Verify lexical indicator presence in bounded current-container logs; absence is inconclusive."""
+    return _request({"namespace":namespace,"pod":pod,"uid":uid,"container":container,"indicator":indicator,"since_seconds":since_seconds},"/v1/verify/live/logs")
+
 def main():
     from mcp.server.fastmcp import FastMCP
     server=FastMCP("Readback SRE")
     server.tool()(verify_pod)
     server.tool()(verify_controller)
     server.tool()(verify_metric_sample)
+    server.tool()(verify_log_claim)
     server.run(transport="stdio")
 
 if __name__=="__main__":
