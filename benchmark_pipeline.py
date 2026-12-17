@@ -49,6 +49,11 @@ def evaluate(rows,sha,first,second,oracle,predictions,judge,usage,resamples=1000
         "independence_verified":False,
         "heldout_evaluation":False,
         "leakage_assessed":False}
+    result["numeric_targets"]={
+        "macro_f1":result["verifier"]["macro_f1"] is not None and result["verifier"]["macro_f1"]>=.80,
+        "macro_f1_delta":result["macro_f1_delta"] is not None and result["macro_f1_delta"]>=.10,
+        "false_flag_rate":result["verifier"]["false_flag_rate"] is not None and result["verifier"]["false_flag_rate"]<=.10,
+        "baseline_unsupported_or_contradicted_rate":result["baseline_unsupported_or_contradicted_rate"]>=.10}
     result["decision"]="not_established"
     return result
 
@@ -65,6 +70,8 @@ def main():
     if hashlib.sha256(raw).hexdigest()!=a.oracle_sha256: raise PermissionError("Oracle hash mismatch")
     result=evaluate(rows,sha,read(a.first),read(a.second),json.loads(raw),read(a.paired/"predictions.json"),read(a.paired/"judge.json"),read(a.paired/"usage.json"))
     result["oracle_sha256"]=a.oracle_sha256
+    result["input_sha256"]={name:hashlib.sha256(path.read_bytes()).hexdigest() for name,path in {"claims":a.claims,"first":a.first,"second":a.second,"oracle":a.oracle,"predictions":a.paired/"predictions.json","judge":a.paired/"judge.json","usage":a.paired/"usage.json"}.items()}
+    result["provenance_limit"]="Hashes record input bytes at scoring time; they do not prove reviewer independence or prior freezing."
     write(a.output,result)
     print("Development report written; no acceptance decision established.")
 if __name__=="__main__": main()
