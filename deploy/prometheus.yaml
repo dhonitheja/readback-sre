@@ -1,0 +1,140 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: readback-metrics
+  namespace: readback-test
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: readback-metrics
+  namespace: readback-test
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: readback-metrics
+  namespace: readback-test
+subjects:
+- kind: ServiceAccount
+  name: readback-metrics
+  namespace: readback-test
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: readback-metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: readback-ksm
+  namespace: readback-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: readback-ksm
+  template:
+    metadata:
+      labels:
+        app: readback-ksm
+    spec:
+      serviceAccountName: readback-metrics
+      containers:
+      - name: ksm
+        image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.15.0
+        args: ["--namespaces=readback-test", "--resources=pods", "--metric-allowlist=kube_pod_container_status_restarts_total"]
+        ports:
+        - containerPort: 8080
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: readback-ksm
+  namespace: readback-test
+spec:
+  selector:
+    app: readback-ksm
+  ports:
+  - port: 8080
+    targetPort: 8080
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: readback-prometheus
+  namespace: readback-test
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 10s
+    scrape_configs:
+    - job_name: readback-ksm
+      static_configs:
+      - targets: ['readback-ksm:8080']
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: readback-prometheus
+  namespace: readback-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: readback-prometheus
+  template:
+    metadata:
+      labels:
+        app: readback-prometheus
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: prometheus
+        image: prom/prometheus:v3.5.0
+        args: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=6h", "--storage.tsdb.retention.size=256MB"]
+        ports:
+        - containerPort: 9090
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: config
+          mountPath: /etc/prometheus
+          readOnly: true
+        - name: data
+          mountPath: /prometheus
+      volumes:
+      - name: config
+        configMap:
+          name: readback-prometheus
+      - name: data
+        emptyDir:
+          sizeLimit: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: readback-prometheus
+  namespace: readback-test
+spec:
+  selector:
+    app: readback-prometheus
+  ports:
+  - port: 9090
+    targetPort: 9090
