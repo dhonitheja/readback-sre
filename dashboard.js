@@ -1,9 +1,10 @@
 
 const el=id=>document.getElementById(id);
-function busy(value){for(const id of ['run','isolated','review','case','diagnose','analyze','importreview'])el(id).disabled=value;}
+let dashboardBusy=false;
+function busy(value){dashboardBusy=value;for(const id of ['run','isolated','review','case','diagnose','analyze','importreview'])el(id).disabled=value||chatting;el('chatsend').disabled=value||chatting;document.querySelectorAll('[data-chat]').forEach(b=>b.disabled=value||chatting);}
 function reset(){el('rows').replaceChildren();for(const id of ['total','verified','contradicted','other'])el(id).textContent='—';for(const id of ['html','json'])el(id).hidden=true;el('status').textContent='';}
 el('case').onchange=()=>{el('importresult').replaceChildren();el('importtext').value='';el('analysisresults').replaceChildren();reset();el('approval').textContent='';el('projection').textContent='';for(const id of ['diagstatus','diagcoverage','topology','diagraw','logfindings'])el(id).textContent='';};
-async function request(path,options){const r=await fetch(path,options);if(!r.ok)throw Error('Request failed: '+r.status);return r.json();}
+async function request(path,options){const r=await fetch(path,options);if(!r.ok){const e=Error('Request failed: '+r.status);e.status=r.status;throw e;}return r.json();}
 request('/api/status').then(s=>{el('budget').textContent='Reserved: USD '+(s.reserved_microdollars===null?'unavailable':(s.reserved_microdollars/1000000).toFixed(2))+' / USD '+(s.operating_cap_microdollars/1000000).toFixed(2)+' · External models disabled';}).catch(()=>{el('budget').textContent='Budget unavailable';});
 el('review').onclick=async()=>{busy(true);try{const s=await request('/api/cases/'+el('case').value+'/review');el('approval').textContent=(s.approved?'Approved':'Not approved')+' · '+s.approval_method+' · SHA256 '+s.sha256;el('projection').textContent=JSON.stringify(s.payload,null,2);}catch(e){el('approval').textContent=e.message;el('projection').textContent='';}finally{busy(false);}};
 async function runVerification(isolated){reset();busy(true);const i=el('case').value;el('status').textContent=isolated?'Verifying in restricted Docker container…':'Verifying local telemetry…';try{
@@ -243,22 +244,26 @@ function chatBubble(role,message){const n=document.createElement('div');n.classN
 let chatting=false, previousIntent=null;
 el('case').addEventListener('change',()=>{previousIntent=null;el('chatlog').replaceChildren();chatBubble('assistant','Incident changed. Start a new investigation.');});
 el('newchat').onclick=()=>{if(!chatting){previousIntent=null;el('chatlog').replaceChildren();chatBubble('assistant','New conversation. Ask about the selected incident.');}};
+function deterministicIntent(message,previous){const q=message.toLowerCase().trim();if(/\b(restart|delete|scale|deploy|execute|kill|modify)\b/.test(q))return 'help';if(/^(can you |could you |please )?(explain (that|this) further|elaborate|tell me more|why is that)\??$/.test(q))return previous||'help';if(/root cause|what caused/.test(q))return 'root_cause';if(/analy[sz]e|summari[sz]e|overview|what is happening/.test(q))return 'summary';if(/check|recommend|investigate|next step|what should/.test(q))return 'checks';if(/finding|verified|evidence/.test(q))return 'findings';if(/incident/.test(q))return 'summary';return 'help';}
+async function groundedWithRetry(i){for(let attempt=0;;attempt++){try{return await request('/api/cases/'+i+'/grounded',{method:'POST',headers:{'Content-Type':'application/json'},body:'null'});}catch(e){if(e.status!==409||attempt>=3)throw e;await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));}}}
 async function chatSend(message){
- if(chatting||!message.trim())return;
- chatting=true;el('chatsend').disabled=true;el('case').disabled=true;
+ if(chatting||dashboardBusy||!message.trim())return;
+ chatting=true;busy(false);
  const i=el('case').value;chatBubble('user',message);const reply=chatBubble('assistant','Case '+i+' · Checking local evidence…');
  try{
- let q=message.toLowerCase(), mode='deterministic';
- if(el('aichat').checked){const routed=await request('/api/chat/intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:message,previous:previousIntent})});previousIntent=routed.intent;mode=routed.mode;q=({summary:'summary',findings:'findings',checks:'checks',root_cause:'root cause',help:'help'})[routed.intent];}
+ let intent=deterministicIntent(message,previousIntent), mode='deterministic';
+ if(el('aichat').checked){const routed=await request('/api/chat/intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:message,previous:previousIntent})});intent=routed.intent;mode=routed.mode;}
 
- if(!/summary|summarize|finding|verified|check|recommend|root cause|incident|evidence/.test(q)){reply.textContent='I can summarize the selected incident, list verified findings, suggest investigation checks, or explain root-cause limitations. Arbitrary AI questions are not supported in this local mode.';return;}
- const d=await request('/api/cases/'+i+'/grounded',{method:'POST',headers:{'Content-Type':'application/json'},body:'null'});
+ const q=({summary:'summary',findings:'findings',checks:'checks',root_cause:'root cause',help:'help'})[intent];
+ if(intent==='help'||!q){reply.textContent='I can summarize the selected incident, list verified findings, suggest investigation checks, or explain root-cause limitations. Arbitrary AI questions are not supported in this local mode.';return;}
+ const d=await groundedWithRetry(i);
+ previousIntent=intent;
  const g=d.grounded_report;
  reply.replaceChildren();
  function add(tag,txt,parent=reply){const n=document.createElement(tag);n.textContent=txt;parent.append(n);return n;}
  add('h3','Case '+i+' · Investigation overview');
  add('p','Evidence coverage: '+g.verified_count+'/'+g.available_count+' projected signals. Incident severity and root cause are not established.');
- const multi=/analy[sz]e|explain|overview|summary|summarize|incident/.test(message.toLowerCase()) || (/evidence|finding/.test(message.toLowerCase())&&/check|recommend|next/.test(message.toLowerCase()));
+ const multi=intent==='summary'||/analy[sz]e|overview|summary|summarize/.test(message.toLowerCase()) || (/evidence|finding/.test(message.toLowerCase())&&/check|recommend|next/.test(message.toLowerCase()));
  if(multi||!/check|recommend/.test(q)){
  add('h4','Verified observations');
  for(const f of g.findings){
@@ -278,8 +283,8 @@ async function chatSend(message){
  add('small','Routing: '+mode+' · Deterministic evidence review · Independent accuracy not established');
  const topology=add('button','Open topology explorer');topology.type='button';topology.onclick=()=>{location.hash='topology';el('diagnose').click();};
 
- }catch(e){reply.textContent='Case '+i+' · Evidence unavailable. '+e.message;}
- finally{chatting=false;el('chatsend').disabled=false;el('case').disabled=false;el('chatlog').scrollTop=el('chatlog').scrollHeight;}
+ }catch(e){reply.textContent='Case '+i+' · '+(e.status===409?'Another investigation is still running. Wait for it to finish and retry.':'Evidence unavailable. '+e.message);}
+ finally{chatting=false;busy(false);el('chatlog').scrollTop=el('chatlog').scrollHeight;}
 }
-el('chatform').onsubmit=e=>{e.preventDefault();const input=el('chatinput');if(!chatting){const value=input.value;input.value='';chatSend(value);}};
+el('chatform').onsubmit=e=>{e.preventDefault();const input=el('chatinput');if(!chatting&&!dashboardBusy){const value=input.value;input.value='';chatSend(value);}};
 document.querySelectorAll('[data-chat]').forEach(b=>b.onclick=()=>chatSend(b.dataset.chat));
