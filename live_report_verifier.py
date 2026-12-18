@@ -7,12 +7,13 @@ from prometheus_evidence import report_sample, METRICS
 from verification_audit import digest
 
 from resource_identity import identity
+from incident_signals import WARNINGS, WAIT, incident_probes
 from live_evidence import verify_live_named
 
 PHASES = {x.lower(): x for x in ("Running", "Pending", "Succeeded", "Failed", "Unknown")}
 NUMBERS = dict(zip("zero one two three four five six seven eight nine ten".split(), range(11)))
 COUNT = r"(0|[1-9][0-9]{0,5}|" + "|".join(NUMBERS) + r")"
-CAUSE = re.compile(r"\b(?:cause[ds]?|caused by|because|due to|root cause|triggered|led to)\b", re.I)
+CAUSE = re.compile(r"\b(?:cause[ds]?|caused by|because|due to|root cause|triggered|led to|responsible for|resulted in|resulted from|attributed to|stems from|was behind)\b", re.I)
 SCOPE = ("One Kubernetes snapshot plus separate, non-atomic source reads. "
          "Regular containers only. Latest metrics must be UID-matched and at most 60 seconds old. "
          "Log matches show literal presence only. Running does not establish readiness or cause.")
@@ -101,11 +102,20 @@ def parse_predicate(text, ref, refs):
     name, tail = container.groups()
     if tail == "was in crashloopbackoff in the last 5 minutes":
         return dict(source="status", predicate="recent_backoff", expected="CrashLoopBackOff", container=name)
-    for reason in ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull"):
+    if tail == "restarts increased in the last 5 minutes":
+        return dict(source="status", predicate="restart_increase", expected="increased", container=name)
+    for warning in WARNINGS:
+        if tail in (f"had a {warning.lower()} warning in the last 5 minutes",
+                    f"had an {warning.lower()} warning in the last 5 minutes"):
+            return dict(source="status", predicate="warning", expected=warning, container=name)
+    if tail == "is running":
+        return dict(source="status", predicate="state", expected="running", container=name)
+    for reason in (*WAIT, "running", "Error", "OOMKilled", "Completed"):
         if tail == "is in " + reason.lower():
             return dict(source="status", predicate="state", expected=reason, container=name)
-    if tail == "last terminated with oomkilled":
-        return dict(source="status", predicate="previous", expected="OOMKilled", container=name)
+    for reason in ("OOMKilled", "Error", "Completed"):
+        if tail == "last terminated with " + reason.lower():
+            return dict(source="status", predicate="previous", expected=reason, container=name)
     log = re.fullmatch(r"logs? (?:contain|contains|show|shows) (error|timeout|oom|connection refused|connection_refused) in (?:the )?last ([1-9][0-9]{0,3}) (seconds?|minutes?)", tail)
     if log:
         window = int(log[2]) * (60 if log[3].startswith("minute") else 1)
@@ -260,6 +270,10 @@ def corrected(rows, primary):
             label += " / "+row["container"]
         if row["source"] == "logs":
             fact = f"Log excerpt contains {row['predicate']} (last {row['since_seconds']}s at capture)"
+        elif row["predicate"] == "warning":
+            fact = f"Warning {row['observed']} at {row['event_utc']}"
+        elif row["predicate"] == "restart_increase":
+            fact = f"Container restarts increased by {row['restart_delta']} over {row['interval_seconds']} sampled seconds"
         elif row["predicate"] == "recent_backoff":
             fact = "CrashLoopBackOff sampled at " + time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(row["backoff_unix"]))
         elif row["source"] == "metrics":
@@ -298,6 +312,37 @@ def corrected(rows, primary):
     return "\n".join(lines)
 
 
+def investigation_checks(rows):
+    """Derive review steps only from resolved observations, never the proposed cause."""
+    checks = {}
+    for row in rows:
+        if row.get("verdict") not in ("VERIFIED", "CONTRADICTED") or "observed" not in row:
+            continue
+        field, value = row["predicate"], row["observed"]
+        step = None
+        if field in ("state", "previous", "recent_backoff"):
+            if value == "OOMKilled":
+                step = "Compare memory limits with usage around the recorded termination."
+            elif value in ("ImagePullBackOff", "ErrImagePull"):
+                step = "Check the image reference and registry access against image pull events."
+            elif value in ("CrashLoopBackOff", "Error"):
+                step = "Review the previous container logs, exit code and startup command."
+        elif field == "ready" and value == "False":
+            step = "Inspect readiness probe results and the latest Ready transition."
+        elif field == "available_replicas" and value == 0:
+            step = "Compare desired replicas with rollout status and unavailable pods."
+        elif field == "restart_increase":
+            step = "Compare the sampled restart increase with recent rollout and termination times."
+        elif field == "warning":
+            step = "Compare the warning time with container state changes in the event timeline."
+        if step:
+            key = (row["resource"]["uid"], row.get("container"), step)
+            checks.setdefault(key, dict(check=step, predicate=field, observed=value,
+                target=row["resource"]["name"], container=row.get("container"),
+                evidence_input_sha256=row["evidence_input_sha256"]))
+    return list(checks.values())[:8]
+
+
 def verify_report(doc, *, agent_container=None):
     refs, subjects = bindings(doc)
     rows = extract(doc["report"], refs, subjects)
@@ -317,18 +362,19 @@ def verify_report(doc, *, agent_container=None):
                 row.update(verdict="NOT_VERIFIABLE", reason="outside_approved_scope")
     supported = [row for row in rows if "predicate" in row]
     result = {"scope": SCOPE, "resource": doc["resource"], "results": rows}
-    if supported:
+    probes = incident_probes(doc["resource"], agent_container) if agent_container else []
+    if supported or probes:
         named = [row for row in supported if row["source"] in ("kubernetes", "ownership")]
         claims = [{k: row[k] for k in ("source", "resource", "predicate", "expected")} for row in named]
         pods = [ref for ref in refs.values() if ref["kind"] == "Pod"]
         status_rows = [row for row in supported if row["source"] == "status"]
-        evidence = verify_live_named(claims, include_observed=True, container_refs=pods, status_rows=status_rows)
+        evidence = verify_live_named(claims, include_observed=True, container_refs=pods, status_rows=status_rows + probes)
         result.update(capture=evidence["capture"], projection_sha256=evidence["projection_sha256"])
         for row, checked in zip(named, evidence["results"], strict=True):
             row.update({k: v for k, v in checked.items() if k != "claim_index"})
         enrich(rows, evidence["container_state"], evidence["capture"])
         if time.time() - evidence["capture"]["started_unix"] > 60:
-            for row in named + status_rows:
+            for row in named + status_rows + probes:
                 row.update(verdict=MISSING, reason="stale_capture")
     for row in rows:
         row["category"] = {
@@ -338,4 +384,14 @@ def verify_report(doc, *, agent_container=None):
             "reported_limitation": "caveat"
         }.get(row.get("reason"), "unclassified"))
     result["corrected_report"] = corrected(rows, doc["resource"])
+    result["investigation_checks"] = investigation_checks(rows + probes)
+    if any(r.get("predicate") in ("warning","restart_increase","recent_backoff") for r in rows + probes):
+        result["scope"] += (" Five-minute checks use retained observations. Warning reads are separate "
+                            "and require matching pod UID and container. Missing samples cannot prove absence.")
+    if result["investigation_checks"]:
+        lines = ["", "Suggested investigation checks based on local observations"]
+        for index, check in enumerate(result["investigation_checks"], 1):
+            target = check["target"] + ("/"+check["container"] if check["container"] else "")
+            lines.append(f"{index}. {check['check']} [{target} · {check['predicate']} = {check['observed']}]")
+        result["corrected_report"] += "\n" + "\n".join(lines)
     return result

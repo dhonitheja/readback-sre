@@ -8,6 +8,7 @@ import threading
 import time
 
 from fastapi import HTTPException
+from incident_signals import incident_probes
 from live_evidence import verify_live_named
 from live_report_verifier import RESTARTS, read_external, verify_report
 from paired_mcp import DEFAULT_PAIR, post, read_provider_key, ProviderSetupError
@@ -20,6 +21,18 @@ claim a root cause, infer absence from missing logs, or recommend actions.
 Use these exact sentence forms with the actual values. Omit unavailable observations.
 The pod is PHASE.
 The pod has N restarts.
+For ready=true write "The pod is Ready." For ready=false write "The pod is not Ready."
+The pod deployment has N available replicas.
+The pod container app is in STATE. For running use "The pod container app is running."
+The pod container app last terminated with REASON.
+The pod container app was in CrashLoopBackOff in the last 5 minutes.
+The pod container app restarts increased in the last 5 minutes.
+The pod container app had a REASON warning in the last 5 minutes.
+Use current_state for STATE and previous_termination for the last termination.
+Use the three five-minute forms only for sampled_backoff=true, restart_delta greater
+than zero and each entry in recent_warnings respectively. Do not include parenthetical
+instructions. The sample interval can be shorter than five minutes. Never extrapolate.
+A Running phase does not imply Ready. A warning alone cannot prove a container state.
 The pod container app metric kube_pod_container_status_restarts_total is N count latest.
 The pod container app logs contain timeout in the last 300 seconds.
 Use the log sentence only if timeout_matched is true. Keep the name app as an alias.
@@ -33,20 +46,33 @@ def snapshot(resource, container):
     # The comparison targets are probes. Only observed values enter the prompt.
     claims = [dict(source="kubernetes", resource=resource, predicate=p, expected=v)
               for p, v in (("phase", "Running"), ("pod_restart_count", 0))]
-    data = verify_live_named(claims, include_observed=True, container_refs=[resource])
+    probes = incident_probes(resource, container)
+    data = verify_live_named(claims, include_observed=True, container_refs=[resource], status_rows=probes)
     counts = data["container_state"].get(resource["name"], {})
     if container not in counts:
         raise HTTPException(409, "Pod or container changed. Reload resources.")
     phase, count = (row.get("observed") for row in data["results"])
-    if phase is None and count is None:
+    status = {r["predicate"]:r.get("observed") for r in probes}
+    trend = next(r for r in probes if r["predicate"] == "restart_increase")
+    warnings = [r["observed"] for r in probes if r["predicate"] == "warning" and "observed" in r]
+    if phase is None and count is None and not any(v is not None for v in status.values()):
         raise HTTPException(409, "No current pod observations available.")
     base = dict(resource=resource, container=container)
     metric = read_external(dict(base, source="metrics", predicate=RESTARTS, timestamp=None))
     log = read_external(dict(base, source="logs", predicate="timeout", since_seconds=300))
     values = {"phase": phase, "regular_container_restart_total": count,
+              "ready": {"True":True,"False":False}.get(status["ready"]),
+              "available_replicas":status["available_replicas"],
+              "current_state":status["state"], "previous_termination":status["previous"],
+              "sampled_backoff":True if status["recent_backoff"] else None,
+              "restart_delta":trend.get("restart_delta"), "sample_seconds":trend.get("interval_seconds"),
+              "restarts_per_minute":trend.get("restarts_per_minute"),
+              "recent_warnings":warnings or None,
               "app_latest_prometheus_restarts": metric.get("observed"),
               "timeout_matched": True if "observed" in log else None}
-    if time.time() - metric.get("sample_unix", 0) > 60:
+    if not 0 <= time.time() - data["capture"]["started_unix"] <= 60:
+        raise HTTPException(409, "Preview evidence expired. Preview again.")
+    if not 0 <= time.time() - metric.get("sample_unix", 0) <= 60:
         values["app_latest_prometheus_restarts"] = None
     return values, data["capture"]
 
@@ -137,7 +163,7 @@ class AIReports:
             if len(self.pending) >= 32:
                 self.pending.pop(next(iter(self.pending)))
             self.pending[owner] = (now+60, ticket, doc, body, capture, digest(request))
-        return {"preview_id":ticket, "provider":provider, "request":request, "capture":capture}
+        return {"observations":values, "preview_id":ticket, "provider":provider, "request":request, "capture":capture}
 
     def generate(self, doc, owner):
         if (not isinstance(doc, dict) or set(doc) != {"preview_id","approve"}
@@ -180,6 +206,7 @@ class AIReports:
         try:
             result = verify_report({"resource":selection["resource"],"report":draft},
                                    agent_container=selection["container"])
+            meta["checks_sha256"] = digest(result["investigation_checks"])
             result["generation"] = meta
             result["original_report"] = draft
             return record_result("/v1/ai/"+provider, [selection, meta], result, time.monotonic()-started)

@@ -53,11 +53,28 @@ Start the local console with the provider you want. The following example uses O
 Use `-Provider claude` for Claude or omit `-Provider` to enable both. Use the same `-AuditPath` as before to retain your journal. The server prompts privately for missing keys. Model and key environment variables are the same as the paired checks below. Without `-AIReports`, provider requests are disabled even if keys are set.
 
 1. Select a primary pod. Expand **Generate and verify an AI report** and select an enabled provider and regular container.
-2. **Preview provider request** reads the pod phase, restart count, latest UID-matched restart metric and a five-minute timeout indicator locally. The JSON preview includes the exact request body. The prompt calls the container `app`. It omits real identifiers, log lines and your manual report. Review the values for sensitivity.
+2. **Preview provider request** reads pod phase and readiness, available replicas, regular restart total, selected container state, previous termination, sampled backoff, restart delta and rate, recent container warnings, latest UID-matched restart metric and a five-minute timeout indicator locally. The JSON preview includes the exact request body. The prompt calls the container `app`. It omits real identifiers, log lines and your manual report. Review the values for sensitivity.
 3. **Approve one paid request and verify** sends one request to the selected provider. The preview expires in 60 seconds and is consumed before the network call. A timeout may still be billed. There are no automatic retries.
 4. Compare the original draft with the corrected findings, claim verdicts and audit receipt. The verifier makes fresh reads for supported claims. A discrepancy can reflect changing state. Unknown wording and root-cause assertions require review. The operator controls the pod, container, metric and log window. Generated text cannot change them or execute actions.
 
 The authenticated JSON endpoints are `POST /v1/ai/preview` with `provider`, a UID-bound pod `resource` and `container`, followed by `POST /v1/ai/generate` with the returned `preview_id` and boolean `approve: true`. Only the newest preview per bearer credential is usable. The audit journal records verdicts and hashes without storing draft text. The download contains the corrected report. This feature is limited to one selected pod and container per draft. Manual verification still supports multiple pods.
+
+### Investigate a failure
+
+Select the affected pod and use **Sample 12 times** before previewing to build a restart history. Review the outgoing observations. A zero delta describes only the observed interval. An incomplete event read can still establish a positive match. Only BackOff, Unhealthy and Failed warnings explicitly bound to the regular container and pod UID within five minutes are eligible. No event text or historical sample timestamps are sent.
+
+After approval the verifier collects new status and warning evidence, checks the draft and adds read-only investigation suggestions locally. Each suggestion cites its observed field and evidence hash in the receipt. Suggestions can include signals the model omitted. An unsupported causal statement is flagged for review and never used to suggest an action. The parser covers bounded sentence forms. It cannot identify every causal paraphrase.
+
+To test without a provider, use **Verify report** with these sentences and the selected regular container name.
+
+```text
+The pod container nginx is in CrashLoopBackOff.
+The pod container nginx last terminated with Error.
+The pod container nginx restarts increased in the last 5 minutes.
+The pod container nginx had a BackOff warning in the last 5 minutes.
+The pod deployment has 0 available replicas.
+The database caused the outage.
+```
 
 ### Compare two verified drafts
 

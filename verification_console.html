@@ -69,6 +69,9 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <pre>The pod is Ready.
 The pod container nginx is in CrashLoopBackOff.
 The pod container nginx was in CrashLoopBackOff in the last 5 minutes.
+The pod container nginx restarts increased in the last 5 minutes.
+The pod container nginx had a BackOff warning in the last 5 minutes.
+The pod container nginx last terminated with Error.
 The pod container nginx is in ImagePullBackOff.
 The pod container nginx last terminated with OOMKilled.
 The pod deployment has 1 available replica.</pre></details>
@@ -82,6 +85,9 @@ The pod deployment has 1 available replica.</pre></details>
 </div>
 <p id="aiStatus" role="status"></p>
 <div id="aiReview" hidden>
+<h2>Evidence for the draft</h2>
+<div class="grid" id="aiFacts"></div>
+<p>Recent checks cover up to five minutes of samples. Only matching container warnings are included. Readback adds investigation steps locally after checking the draft.</p>
 <small>Review the outgoing JSON body. A null value means no conclusive observation. The preview expires after 60 seconds.</small>
 <pre id="aiPayload"></pre>
 <button class="primary" id="aiSend">Approve one paid request and verify</button>
@@ -108,6 +114,8 @@ The pod deployment has 1 available replica.</pre></details>
 <div><h2>Corrected report</h2><pre id="corrected"></pre></div>
 </div>
 <div class="scroll"><table><thead><tr><th>#</th><th>Report statement</th><th>Verdict</th><th>Evidence or limitation</th></tr></thead><tbody id="claims"></tbody></table></div>
+<section id="checksPanel" hidden><h2>Suggested investigation checks</h2>
+<small>Based on fresh local observations. No remediation was run.</small><ol id="checksList"></ol></section>
 <details><summary>Evidence hashes and audit receipt</summary><pre id="reportReceipt"></pre></details>
 <button id="download">Download corrected report</button>
 </div>
@@ -443,6 +451,7 @@ function saveRun(data,container){
     line(label,r=>r.counts[key],{supported:"VERIFIED",contradiction:"CONTRADICTED",unsupported_cause:"CONTRADICTED"}[key]);
   line("Statements to flag",r=>r.data.results.filter(x=>["contradiction","unsupported_cause"].includes(x.category))
     .map(x=>"#"+(x.claim_index+1)+" "+x.text).join(" • ")||"None");
+  line("Suggested checks",r=>r.data.investigation_checks?.length??0);
   line("Audit ID",r=>r.data.audit?.id||"Disabled");
   $("pairHint").textContent=runs.size===2?"Both drafts checked independently. Capture times and evidence can differ.":
     "Switch provider above and approve a separate request to fill the other column.";
@@ -464,6 +473,7 @@ function dropPreview(){
   pendingDraft=null;
   $("aiReview").hidden=true;
   $("aiPayload").textContent="";
+  $("aiFacts").replaceChildren();
   $("aiStatus").textContent="";
 }
 function clearDraft(){
@@ -484,6 +494,21 @@ action("aiPreview",async()=>{
   try{
     const data=await request("/v1/ai/preview",JSON.stringify({provider,resource:item.resource,container}));
     pendingDraft={id:data.preview_id,container};
+    const facts=data.observations||{};
+    for(const [title,value] of [
+      ["Pod readiness",facts.ready===false?"Not ready":facts.ready===true?"Ready":null],
+      ["Available replicas",facts.available_replicas],
+      ["Container now",facts.current_state],
+      ["Previous termination",facts.previous_termination],
+      ["Recent backoff",facts.sampled_backoff?"CrashLoopBackOff observed":null],
+      ["Restart change",facts.restart_delta!=null?"+"+facts.restart_delta+" over "+facts.sample_seconds+" s":null],
+      ["Restarts per minute",facts.restarts_per_minute],
+      ["Recent warnings",facts.recent_warnings?.join(", ")]
+    ]){
+      const card=add($("aiFacts"),"div","","stat");
+      add(card,"small",title);
+      add(card,"div",value??"Inconclusive");
+    }
     $("aiPayload").textContent=JSON.stringify(data.request,null,2);
     $("aiStatus").textContent="Ready for review. Nothing has been sent to "+provider+".";
     $("aiReview").hidden=false;
@@ -512,6 +537,7 @@ function resetReport(){
   clearDraft();
   $("analysis").hidden=true;
   $("claims").replaceChildren();
+  $("checksList").replaceChildren();$("checksPanel").hidden=true;
   for(const id of ["reportStatus","corrected","reportReceipt"]) $(id).textContent="";
 }
 function buildFields(reload=true){
@@ -627,6 +653,13 @@ async function displayReport(data){
     if(data.audit) lines.push("Audit ID "+data.audit.id,"Audit SHA-256 "+data.audit.sha256);
     else lines.push("No audit receipt. Auditing is disabled.");
     $("corrected").textContent=lines.join("\n");
+    const checks=data.investigation_checks||[];
+    $("checksPanel").hidden=!checks.length;
+    $("checksList").replaceChildren();
+    for(const check of checks){
+      const item=add($("checksList"),"li",check.check);
+      add(item,"div",[check.target,check.container,check.predicate+" = "+check.observed].filter(Boolean).join(" · "),"NOT_VERIFIABLE");
+    }
     const counts={};
     for(const r of data.results){
       const label=categories[r.category]||r.verdict;
@@ -635,7 +668,8 @@ async function displayReport(data){
       if(["contradiction","unsupported_cause"].includes(r.category))tr.className="flag";
       add(tr,"td",r.claim_index+1);add(tr,"td",r.text);
       add(tr,"td",r.verdict,r.verdict);
-      const reason={no_backoff_sample:"No matching sample in the last five minutes. Coverage is incomplete.",reported_limitation:"Reported limitation · unconfirmed",cause_not_established:"Unsupported cause · no causal evidence",outside_supported_language:"Outside supported wording",
+      const reason={no_matching_warning:r.event_coverage==="unavailable"?"Event read unavailable":"No matching warning in retained events",
+        no_sampled_increase:"No increase established in the sampled interval",no_backoff_sample:"No matching sample in the last five minutes. Coverage is incomplete.",reported_limitation:"Reported limitation · unconfirmed",cause_not_established:"Unsupported cause · no causal evidence",outside_supported_language:"Outside supported wording",
                     identity_unresolved:"Resource UID unresolved",parent_not_bound:"Controller absent from selection",
         container_unresolved:"Regular container missing",metrics_disabled:"Enable Prometheus on the launcher",
         missing_uid_series:"No UID-matched series",stale_sample:"Sample over 60 seconds old",
@@ -643,7 +677,7 @@ async function displayReport(data){
         inconclusive_excerpt:"No conclusive match in bounded logs",
         source_disagreement:"Kubernetes and Prometheus counts differ. Review capture times."}[r.reason]||r.reason?.replaceAll("_"," ");
       const detail=reason||(r.observed!==undefined?"Observed "+r.observed:"Missing or incomplete observation");
-      const recent=r.backoff_unix!=null?" · CrashLoopBackOff sampled "+new Date(r.backoff_unix*1000).toISOString():"";
+      const recent=r.event_utc?" · "+r.event_utc:r.backoff_unix!=null?" · CrashLoopBackOff sampled "+new Date(r.backoff_unix*1000).toISOString():"";
       add(tr,"td",(r.source?r.source+" · ":"")+detail+(r.sample_unix?" · "+r.sample_unix:"")+recent);
     }
     status.textContent=Object.entries(counts).map(([v,n])=>n+" "+(n>1&&v==="Reported limitation"?"reported limitations":v.toLowerCase().replaceAll("_"," "))).join(" · ");

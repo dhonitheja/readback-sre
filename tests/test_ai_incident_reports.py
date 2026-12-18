@@ -30,6 +30,9 @@ class AIReportTests(unittest.TestCase):
         self.pod={"kind":"Pod","metadata":dict(POD),"spec":{"containers":[{"name":"private-container"}]},
                   "status":{"phase":"Running","containerStatuses":[{"name":"private-container","restartCount":0}]}}
         self.collect=self.enterContext(patch("live_evidence.collect",side_effect=lambda *a,**kw:([self.pod],time.time(),time.time())))
+        self.events=self.enterContext(patch("incident_signals.event_page", return_value={"items":[]}))
+        from incident_history import History
+        self.samples=self.enterContext(patch("incident_signals.history", History()))
         self.metric=self.enterContext(patch("live_report_verifier.report_sample",
                                             return_value={"observed":0,"sample_unix":time.time()}))
         self.logs=self.enterContext(patch("live_report_verifier.verify_log_claim",return_value={
@@ -250,3 +253,93 @@ class AIReportTests(unittest.TestCase):
         self.assertEqual([r["category"] for r in rows],
                          ["unsupported_cause","caveat","unsupported_cause","unclassified"])
         self.assertTrue(all(r["verdict"] == "NOT_VERIFIABLE" for r in rows))
+
+    def crash_fixture(self):
+        from datetime import datetime, timezone
+        rs = dict(POD,kind="ReplicaSet",name="private-rs",uid="rs-123")
+        dep = dict(POD,kind="Deployment",name="private-dep",uid="dep-123")
+        self.pod["metadata"]["ownerReferences"] = [dict(rs,controller=True)]
+        self.pod["status"]["conditions"] = [dict(type="Ready",status="False")]
+        container = self.pod["status"]["containerStatuses"][0]
+        container.update(restartCount=6,state={"waiting":{"reason":"CrashLoopBackOff"}},
+                         lastState={"terminated":{"reason":"Error","message":"hidden-details"}})
+        self.collect.side_effect=lambda *a,**kw: ([self.pod,
+            dict(kind="ReplicaSet", metadata=dict(rs,ownerReferences=[dict(dep,controller=True)])),
+            dict(kind="Deployment",metadata=dict(dep,generation=3),spec=dict(replicas=1),
+                 status=dict(observedGeneration=3,availableReplicas=0))],time.time(),time.time())
+        self.events.return_value={"items":[dict(metadata={"namespace":POD["namespace"]},
+            involvedObject=dict(POD,fieldPath="spec.containers{private-container}"),
+            type="Warning", reason="BackOff", lastTimestamp=datetime.now(timezone.utc).isoformat(),
+            message="hidden-event-text")]}
+        self.metric.return_value={"sample_unix":time.time(),"observed":6}
+        return container
+
+    def test_failure_drafts_for_both_providers(self):
+        import json
+        self.crash_fixture()
+        draft = ("The pod is not Ready. The pod deployment has 0 available replicas. "
+                 "The pod container app is in CrashLoopBackOff. "
+                 "The pod container app last terminated with Error. "
+                 "The pod container app was in CrashLoopBackOff in the last 5 minutes. "
+                 "The pod container app had a BackOff warning in the last 5 minutes. "
+                 "The outage resulted from a database failure.")
+        for provider in ("openai","claude"):
+            self.doc["provider"]=provider
+            preview=self.preview()
+            values=preview["observations"]
+            self.assertEqual(values["available_replicas"],0)
+            self.assertIs(values["ready"],False)
+            self.assertEqual(values["recent_warnings"],["BackOff"])
+            self.assertEqual(values["previous_termination"],"Error")
+            self.assertEqual(values["current_state"],"CrashLoopBackOff")
+            self.assertTrue(values["sampled_backoff"])
+            payload=preview["request"]["messages"][0]["content"]
+            self.assertEqual(json.loads(payload.split("Observations: ")[1]), values)
+            for marker in ("hidden-event-text","hidden-details","private-","dep-123","rs-123"):
+                self.assertNotIn(marker,payload)
+            self.post.return_value = ({"choices":[{"finish_reason":"stop","message":{"content":draft}}]}
+                if provider=="openai" else {"stop_reason":"end_turn","content":[{"type":"text","text":draft}]})
+            doc=self.generate(preview["preview_id"]).json()
+            self.assertEqual([r["category"] for r in doc["results"]],["supported"]*6+["unsupported_cause"])
+            self.assertIn("previous container logs",doc["corrected_report"])
+            self.assertNotIn("database",doc["corrected_report"])
+            self.assertTrue(all(len(c["evidence_input_sha256"])==64 for c in doc["investigation_checks"]))
+        self.assertEqual(self.post.call_count,2)
+        self.assertEqual(self.events.call_count,4)
+
+    def test_new_state_and_missing_warnings_override_preview(self):
+        container=self.crash_fixture()
+        ticket=self.preview()["preview_id"]
+        container.update(state={"running":{}},lastState={})
+        self.events.side_effect=PermissionError()
+        self.post.return_value["choices"][0]["message"]["content"]=(
+            "The pod container app is in CrashLoopBackOff. "
+            "The pod container app had a BackOff warning in the last 5 minutes. "
+            "The pod container app restarts increased in the last 5 minutes. "
+            "The pod container other had a BackOff warning in the last 5 minutes.")
+        doc=self.generate(ticket).json()
+        self.assertEqual([r["verdict"] for r in doc["results"]],
+                         ["CONTRADICTED","INSUFFICIENT_TELEMETRY","INSUFFICIENT_TELEMETRY","NOT_VERIFIABLE"])
+        self.assertEqual(doc["results"][1]["event_coverage"],"unavailable")
+        self.assertNotIn("warning time",doc["corrected_report"])
+
+    def test_sampled_increase_and_warning_isolation(self):
+        self.crash_fixture()
+        warning=self.events.return_value["items"][0]
+        self.events.return_value["items"]=[
+            dict(warning,involvedObject=dict(warning["involvedObject"],uid="replaced")),
+            dict(warning,involvedObject=dict(POD,fieldPath="spec.containers{other}")),
+            dict(warning,lastTimestamp="2020-01-01T00:00:00Z"),
+            dict(warning,reason="private-injected")]
+        old=time.time()-30
+        self.samples.record({"chain":[POD],"timeline":[],"containers":[dict(group="containers",
+            name="private-container",state="Error",restarts=5)]},["private-ns"]*4,old,old)
+        preview=self.preview()
+        self.assertIsNone(preview["observations"]["recent_warnings"])
+        self.assertEqual(preview["observations"]["restart_delta"],1)
+        self.assertGreater(preview["observations"]["restarts_per_minute"],0)
+        self.post.return_value["choices"][0]["message"]["content"]=(
+            "The pod container app restarts increased in the last 5 minutes.")
+        doc=self.generate(preview["preview_id"]).json()
+        self.assertEqual(doc["results"][0]["verdict"],"VERIFIED")
+        self.assertIn("increased by 1",doc["corrected_report"])

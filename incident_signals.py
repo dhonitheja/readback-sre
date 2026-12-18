@@ -6,12 +6,13 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from incident_history import history
+from incident_history import history, WINDOW
 from kubernetes_evidence import collect, event_page
 from live_evidence import _lock
 from resource_identity import identity
 from verification_audit import digest
 
+WARNINGS = ("BackOff", "Unhealthy", "Failed")
 WAIT = ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull")
 REASONS = {"BackOff", "Unhealthy", "Failed", "FailedScheduling", "FailedMount",
            "FailedCreate", "FailedCreatePodSandBox", "FailedAttachVolume", "Killing",
@@ -195,9 +196,35 @@ def inspect_incident(doc):
         _lock.release()
 
 
+def warning_time(evidence, name, reason, now):
+    times = []
+    for event in evidence["timeline"]:
+        if (event.get("warning") and event["signal"] == reason and
+                event.get("group") == "containers" and event.get("container") == name):
+            stamp = datetime.fromisoformat(event["utc"].replace("Z", "+00:00")).timestamp()
+            if 0 <= now - stamp <= WINDOW:
+                times.append(event["utc"])
+    return max(times, default=None)
+
+
+def incident_probes(resource, container):
+    fields = [("ready", "True"), ("available_replicas", 1), ("state", "running"),
+              ("previous", "Error"), ("recent_backoff", "CrashLoopBackOff"),
+              ("restart_increase", "increased"), *(("warning", reason) for reason in WARNINGS)]
+    return [dict(resource=resource, source="status", predicate=field, expected=value,
+                 **({} if field in ("ready", "available_replicas") else {"container":container}))
+            for field, value in fields]
+
+
 def check_status_rows(items, rows, config, started):
     """Evaluate bounded report clauses from the same pod list as phase checks."""
     cache = {}
+    page = None
+    if any(row["predicate"] == "warning" for row in rows):
+        try:
+            page = event_page(*config)
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, KeyError):
+            pass
     now = time.time()
     for row in rows:
         ref = row["resource"]
@@ -206,6 +233,12 @@ def check_status_rows(items, rows, config, started):
         if key not in cache:
             cache[key] = observations(items, ref) if resolve(items, ref) else None
             if cache[key] is not None:
+                cache[key]["events"] = "unavailable"
+                if page is not None:
+                    try:
+                        correlate(cache[key], page)
+                    except (ValueError, TypeError, AttributeError, KeyError):
+                        cache[key]["events"] = "unavailable"
                 history.record(cache[key], config, started, now)
         evidence = cache[key]
         if evidence is None:
@@ -221,13 +254,24 @@ def check_status_rows(items, rows, config, started):
         else:
             matches = [c for c in evidence["containers"] if c["group"] == "containers"
                        and c["name"] == row["container"]]
-            if field in ("state", "recent_backoff") and len(matches) == 1:
+            if field in ("state", "recent_backoff", "restart_increase") and len(matches) == 1:
                 trend = matches[0]["history"]
                 row["backoff_unix"] = trend["backoff_unix"]
                 row["current_state"] = matches[0]["state"]
                 row["sample_count"] = len(trend["samples"])
                 row["recurring_failure"] = trend["recurring_failure"]
-            if field == "recent_backoff":
+            if field == "warning":
+                row["event_coverage"] = evidence["events"]
+                row["event_utc"] = warning_time(evidence, row["container"], row["expected"], now) if len(matches) == 1 else None
+                value = row["expected"] if row["event_utc"] else None
+            elif field == "restart_increase":
+                value = None
+                if len(matches) == 1:
+                    for k in ("interval_seconds", "restart_delta", "restarts_per_minute"):
+                        row[k] = trend[k]
+                    if (trend["restart_delta"] or 0) > 0:
+                        value = "increased"
+            elif field == "recent_backoff":
                 value = "CrashLoopBackOff" if row.get("backoff_unix") is not None else None
             else:
                 value = matches[0][field] if len(matches) == 1 else None
@@ -237,7 +281,7 @@ def check_status_rows(items, rows, config, started):
                 value = None
         row["evidence_input_sha256"] = digest([evidence, field, row.get("container"), row["expected"]])
         if value in (None, "Unknown", "unknown", "waiting", "terminated"):
-            row["reason"] = ("no_backoff_sample" if field == "recent_backoff" and len(matches) == 1
-                             else "status_unresolved")
+            row["reason"] = {"recent_backoff":"no_backoff_sample", "restart_increase":"no_sampled_increase",
+                             "warning":"no_matching_warning"}.get(field, "status_unresolved")
             continue
         row.update(observed=value, verdict="VERIFIED" if value == row["expected"] else "CONTRADICTED")
