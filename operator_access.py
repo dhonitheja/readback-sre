@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from strict_json import loads
 from verification_audit import actor
 
-READ = {("GET", "/v1/" + name) for name in ("resources", "monitor", "incidents", "audit/history")}
+READ = {("GET", "/v1/" + name) for name in ("resources", "monitor", "monitor/analytics", "incidents", "audit/history")}
 CHECK = {("POST", "/v1/" + name) for name in (
     "inspect/live", "verify", "verify/trusted", "verify/live", "verify/live/report",
     "verify/live/logs", "verify/live/metric", "verify/live/named")}

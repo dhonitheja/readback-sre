@@ -4,6 +4,7 @@
 !benchmark_projection.py
 !benchmark_sanitizer.py
 !crash_evidence.py
+!incident_analytics.py
 !incident_history.py
 !incident_signals.py
 !incident_store.py

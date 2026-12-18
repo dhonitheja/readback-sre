@@ -105,3 +105,51 @@ textarea{font-family:Consolas,monospace}
 .workloads article{padding:14px;background:#f7f8ff;overflow-wrap:anywhere}
 .workloads p{font-size:13px;margin:6px 0}
 .workloads button{font-size:12px;overflow-wrap:anywhere;padding:6px 10px;min-height:32px}
+.monitorMetrics{border-block:1px solid var(--line);margin:20px 0;padding:16px 0}
+.observer h3{margin:0;font-size:16px;letter-spacing:-.2px}
+.period{display:flex;background:#edf0f9;border-radius:10px;padding:3px}
+.period button,.reviewLink{background:transparent;border:none;min-height:30px;padding:4px 12px;box-shadow:none;color:var(--sub)}
+.period [aria-pressed=true]{background:white;box-shadow:0 2px 5px #23305b1f;color:#573bd5}
+.incidentNumbers{display:grid;grid-template-columns:1fr 1fr 1.25fr 2.2fr;gap:14px;margin:14px 0}
+.incidentNumbers>div{display:flex;flex-direction:column;justify-content:space-between;padding:14px 17px;border-radius:12px;background:#f4f2ff;color:var(--sub);font-size:13px;min-width:0}
+.incidentNumbers>div:nth-child(2){background:#ecfaf5}
+.incidentNumbers>div:nth-child(3){background:#edf5ff}
+.incidentNumbers strong{font:700 25px/1.45 "Segoe UI",system-ui;color:#5032bb;letter-spacing:-.6px}
+.incidentNumbers>div:nth-child(2) strong{color:#107654}
+.incidentNumbers>div:nth-child(3) strong{color:#2153a1}
+.incidentNumbers .frequency{background:#171e3c;color:#d1dbfa;font-size:11px}
+.frequency b{color:white;font-size:13px}
+.dailyBars{display:flex;align-items:end;gap:3px;height:42px;margin:6px 0}
+.dailyBars button{display:flex;align-items:end;flex:1;height:100%;min-height:0;min-width:0;padding:0;box-shadow:none;background:transparent;border:0}
+.dailyBars span{display:block;width:100%;background:#a49aff;border-radius:3px 3px 0 0}
+.selectedDay span{background:#72ebc6}
+.observer td{vertical-align:middle}
+.observer table{min-width:840px}
+.reviewLink{white-space:nowrap;color:#5234bf}
+.reviewLink:hover{background:#f2efff}
+.impact{display:inline-block;border-radius:6px;font-weight:650;font-size:12px;padding:3px 9px;color:#455571;background:#edf0f9}
+.impact.Critical{background:#ffe8ef;color:#ab1d40}
+.impact.Degraded{background:#fff1d6;color:#8b5002}
+.impact.Warning{background:#f0ebff;color:#5234bf}
+.incidentReview{box-sizing:border-box;background:white;width:min(740px,94vw);max-height:90dvh;padding:24px;border:0;border-radius:18px;color:var(--ink);overflow-wrap:anywhere;box-shadow:0 25px 95px #10172945}
+.incidentReview::backdrop{background:#11172f99}
+.incidentReview h2{font-size:26px}
+.reviewLead{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin-bottom:10px}
+.reviewPair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.reviewSnapshot,.reviewAdvice{padding:16px;background:#f6f7fc;border-radius:12px;min-width:0}
+.reviewSnapshot>*{display:block}
+.reviewSnapshot strong{margin:12px 0 4px;font-size:19px}
+.reviewSnapshot p{margin:8px 0}
+.reviewAdvice{margin:14px 0;background:#eeebff;color:#382977}
+@media(max-width:1100px){.incidentNumbers{grid-template-columns:1fr 1fr}}
+@media(max-width:620px){.reviewPair{grid-template-columns:1fr}.incidentReview{padding:16px}.incidentNumbers{gap:8px}.incidentNumbers>div{padding:10px}.incidentNumbers .frequency,.incidentNumbers>div:nth-child(3){grid-column:1/-1}.observer .reviewLink{padding:3px}}
+@media(max-width:1150px){
+ .observer .scroll{max-height:420px}
+ .observer table,.observer tbody,.observer tr{display:block;min-width:0}
+ .observer thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .observer tr{margin:10px 0;border:1px solid var(--line);padding:8px 12px;border-radius:10px}
+ .observer td{display:grid;grid-template-columns:38% minmax(0,1fr);border:0;padding:5px 0;align-items:center;justify-items:start}
+ .observer td::before{content:attr(data-label);color:var(--sub);font-size:12px}
+ .observer td:last-child{margin-top:5px;border-top:1px solid var(--line)}
+ .observer .reviewLink{padding:0}
+}

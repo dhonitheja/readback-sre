@@ -726,6 +726,7 @@ function downloadFile(content,filename,type){
   link.download=filename;link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
+window.incidentStats=query=>request("/v1/monitor/analytics?"+query);
 window.monitorView=()=>request("/v1/monitor");
 window.inspectMonitored=async name=>{
   if(busy)return;

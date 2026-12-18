@@ -2,6 +2,18 @@
 
 Readback checks structured claims against read-only Kubernetes, Prometheus and log evidence. A matching observation alone cannot establish root cause.
 
+## Incident analytics and postmortems
+
+Start the console with `-Monitor` and an existing audit path. Go to **Overview → Deployment monitor → Incident analytics**. Choose 7 or 30 UTC calendar days including today. Hover or focus a bar to see the daily count. Counts include retained incidents first detected within the period for the configured context and namespace. The analytics use the whole retained period even when history displays only 50 records. Days without records can include gaps in monitoring.
+
+Mean recovery time (MTTR) averages first detection through confirmed recovery for recovered incidents in that group. Open cases are excluded. A dash means there is no confirmed recovery to average. This measures observed deployment recovery, not customer downtime or time spent on remediation. Deployments are counted by UID.
+
+In **Incident history**, use **Review** to compare the stored detection and recovery snapshots. The history filter operates independently of the analytics period. Severity describes replica availability at detection. Critical means zero available with a positive target, Degraded means a partial shortfall, Warning means the target was met despite a trigger, and Unknown means the counts were inconclusive. These labels do not measure customer impact.
+
+Download a text summary while the incident is open or a postmortem after recovery. It includes workload identifiers, replica counts, restart counters by pod UID and container, and deterministic follow-up suggestions. Review identifiers before sharing. No provider request is made. A manual fix or root cause cannot be inferred from these snapshots.
+
+All read roles can use `GET /v1/monitor/analytics?days=7`, `?days=30` or `?id=1` for a single retained incident. The monitor must be enabled. Run `python console-ui/check_analytics.py` with Playwright and Chromium installed to exercise the console against a synthetic recovery.
+
 ## Service deployment and operator access
 
 See the [operations guide](OPERATIONS.md) for individual tokens, Windows credential renewal, Kubernetes deployment, alert configuration, retention, verified restore and the process failover exercise. These features are opt-in. The service needs staging validation before production rollout.

@@ -8,6 +8,7 @@ import time
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
+from incident_analytics import severity
 from incident_signals import observations, replicas
 from kubernetes_evidence import collect
 from resource_identity import identity
@@ -96,6 +97,7 @@ class Observer:
                 opened REAL, recovered REAL, baseline TEXT, final TEXT)""")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_open_event
                 ON monitor_events(scope,uid) WHERE recovered IS NULL""")
+            db.execute("CREATE INDEX IF NOT EXISTS monitor_dates ON monitor_events(scope,opened)")
             delivery.setup(db)
             db.execute("BEGIN IMMEDIATE")
             active={r["uid"]:r for r in db.execute(
@@ -133,8 +135,11 @@ class Observer:
                     else:
                         row["state"]="Recovering"
                         row["reason"]=f"{count} stable samples"
-            events=[dict(r) for r in db.execute("""SELECT id,name,uid,opened,recovered,reason
+            events=[dict(r) for r in db.execute("""SELECT id,name,uid,opened,recovered,reason,
+                json_extract(baseline,'$.available') AS available, json_extract(baseline,'$.desired') AS desired
                 FROM monitor_events WHERE scope=? ORDER BY recovered IS NULL DESC,id DESC LIMIT 50""",(self.scope,))]
+            for e in events:
+                e["severity"] = severity(e.pop("available"), e.pop("desired"))
             opened=db.execute("SELECT count(*) FROM monitor_events WHERE scope=? AND recovered IS NULL",
                               (self.scope,)).fetchone()[0]
         self.last=stamp

@@ -23,6 +23,7 @@ from benchmark_projection import checked_payload
 from trusted_evidence import retrieve
 
 from workload_monitor import lifespan, current
+import incident_analytics
 from operator_access import require_role
 from verification_audit import actor
 
@@ -109,6 +110,32 @@ async def health(request: Request):
         view = await run_in_threadpool(current, observer)
         ok = ok and view.get("status") == "Live" and 0 <= time.time()-view["captured"] <= 30
     return JSONResponse({"ok": ok}, status_code=200 if ok else 503, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/v1/monitor/analytics")
+async def analytics(request: Request):
+    authorize(request)
+    observer = getattr(request.app.state, "observer", None)
+    if observer is None:
+        raise HTTPException(404, "Monitor disabled")
+    pairs = list(request.query_params.multi_items())
+    options = {}
+    if pairs:
+        name, value = pairs[0]
+        if len(pairs) == 1 and name == "days" and value in ("7", "30"):
+            options["days"] = int(value)
+        elif (len(pairs) == 1 and name == "id" and len(value) <= 18
+              and value.isascii() and value.isdecimal() and int(value) > 0):
+            options["key"] = int(value)
+        else:
+            raise HTTPException(422, "Expected days=7, days=30 or a positive incident id")
+    try:
+        result = await run_in_threadpool(incident_analytics.read, observer, **options)
+    except (sqlite3.Error, OSError, KeyError, ValueError, TypeError):
+        raise HTTPException(503, "Incident history unavailable") from None
+    if result is None:
+        raise HTTPException(404, "Incident unavailable in this namespace")
+    return JSONResponse(result, headers={"Cache-Control":"no-store"})
 
 
 @app.get("/v1/monitor")
