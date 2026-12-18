@@ -2,7 +2,7 @@
 import hashlib
 from live_report_verifier import verify_report
 from verification_console import HTML, history
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 import sqlite3
 import time
 from verification_audit import record_result
@@ -35,10 +35,56 @@ async def console(request: Request):
         raise HTTPException(403,"Invalid host")
     return HTMLResponse(HTML,headers={"Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'","X-Content-Type-Options":"nosniff"})
 
+class ConsoleLogin:
+    """Single-process, opt-in handoff to one local tab."""
+    def __init__(self):
+        self.code = self.session = None
+        self.deadline = 0
+
+    def issue(self):
+        self.code = secrets.token_urlsafe(32)
+        self.deadline = time.monotonic() + 60
+        return self.code
+
+    def redeem(self, code):
+        if (not self.code or time.monotonic() >= self.deadline or
+                not secrets.compare_digest(code.encode(), self.code.encode())):
+            raise HTTPException(401, "Invalid or expired console link")
+        self.code = None
+        self.session = "Bearer " + secrets.token_urlsafe(32)
+        self.expires = time.monotonic() + 3600
+        return self.session[7:]
+
+    def accepts(self, header):
+        return bool(self.session and time.monotonic() < self.expires and
+                    secrets.compare_digest(header, self.session.encode()))
+
+
+login = ConsoleLogin()
+
+
+@app.post("/v1/console/login")
+async def console_login(request: Request):
+    if (request.headers.get("host") != "127.0.0.1:8767" or
+            request.headers.get("origin") != "http://127.0.0.1:8767" or request.url.query):
+        raise HTTPException(403, "Invalid console origin")
+    token = login.redeem(request.headers.get("x-readback-code", ""))
+    return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/v1/console/logout")
+async def console_logout(request: Request):
+    if not login.accepts(request.headers.get("authorization", "").encode()):
+        raise HTTPException(401, "No active browser session")
+    login.session = None
+    return JSONResponse({}, headers={"Cache-Control": "no-store"})
+
+
 def authorize(request: Request):
     if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
         raise HTTPException(403,"Invalid host")
-    if not secrets.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
+    header = request.headers.get("authorization","").encode()
+    if not secrets.compare_digest(header, ("Bearer "+TOKEN).encode()) and not login.accepts(header):
         raise HTTPException(401,"Authorization required")
 
 @app.get("/v1/resources")
@@ -155,4 +201,22 @@ if __name__=="__main__":
     import uvicorn
     if not os.environ.get("READBACK_API_TOKEN"):
         raise SystemExit("Set READBACK_API_TOKEN before starting the API")
-    uvicorn.run(app,host="127.0.0.1",port=8767)
+    import sys
+    if "--open-console" in sys.argv:
+        import asyncio
+        import webbrowser
+
+        class ConsoleServer(uvicorn.Server):
+            async def startup(self, sockets=None):
+                await super().startup(sockets=sockets)
+                if self.started and not self.should_exit:
+                    url = "http://127.0.0.1:8767/console#login=" + login.issue()
+                    try:
+                        opened = await asyncio.to_thread(webbrowser.open, url, new=2)
+                    except Exception:
+                        opened = False
+                    if not opened:
+                        print("Browser launch failed. Restart without -OpenConsole for manual login.")
+        ConsoleServer(uvicorn.Config(app, host="127.0.0.1", port=8767)).run()
+    else:
+        uvicorn.run(app,host="127.0.0.1",port=8767)

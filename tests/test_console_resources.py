@@ -55,3 +55,40 @@ class ConsoleResources(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Preview MCP prompt", response.text)
         self.assertNotIn(TOKEN, response.text)
+
+
+class LoginTests(unittest.TestCase):
+    def setUp(self):
+        import verification_api
+        self.login = verification_api.ConsoleLogin()
+        self.enterContext(patch("verification_api.login", self.login))
+        self.client = TestClient(app, base_url="http://127.0.0.1:8767")
+        self.path = "/v1/console/login"
+        self.headers = {"Origin": "http://127.0.0.1:8767"}
+
+    def test_code_lifecycle(self):
+        code = self.login.issue()
+        self.assertNotIn(code, self.client.get("/console").text)
+        headers = dict(self.headers, **{"X-Readback-Code": code})
+        self.assertEqual(self.client.post(self.path,headers={"X-Readback-Code":code}).status_code,403)
+        response = self.client.post(self.path,headers=headers)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        token = response.json()["token"]
+        self.assertNotIn(token, (TOKEN, code))
+        self.assertEqual(self.client.post(self.path,headers=headers).status_code,401)
+        auth = {"Authorization":"Bearer "+token}
+        with patch("verification_api.discover_resources",return_value={"resources":[]}):
+            self.assertEqual(self.client.get("/v1/resources",headers=auth).status_code,200)
+            self.assertEqual(self.client.post("/v1/console/logout",headers=auth).status_code,200)
+            self.assertEqual(self.client.get("/v1/resources",headers=auth).status_code,401)
+            self.assertEqual(self.client.get("/v1/resources",headers={"Authorization":"Bearer "+TOKEN}).status_code,200)
+
+    def test_expiry_and_disabled(self):
+        headers = dict(self.headers, **{"X-Readback-Code":"invalid"})
+        self.assertEqual(self.client.post(self.path,headers=headers).status_code,401)
+        headers["X-Readback-Code"] = self.login.issue()
+        self.login.deadline = 0
+        self.assertEqual(self.client.post(self.path,headers=headers).status_code,401)
+        self.login.redeem(self.login.issue())
+        self.login.expires = 0
+        self.assertFalse(self.login.accepts(self.login.session.encode()))

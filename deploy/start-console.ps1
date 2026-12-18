@@ -2,6 +2,7 @@ param(
     [string]$PythonPath = "python",
     [string]$AuditPath = "$env:LOCALAPPDATA\Readback-SRE\verification.sqlite3",
     [switch]$Prometheus,
+    [switch]$OpenConsole,
     [switch]$CheckMcp,
     [switch]$CheckProviders,
     [ValidateSet("openai", "claude")][string]$Provider
@@ -44,6 +45,12 @@ try {
     if ($CheckMcp) {
         & $pythonExe (Join-Path $PSScriptRoot '..\check_local_mcp.py')
         if ($LASTEXITCODE -ne 0) { throw "Local MCP check failed. See the diagnostic above." }
+        return
+    }
+    if ($OpenConsole) {
+        Write-Host "Opening a new signed-in browser tab. Keep this terminal running."
+        & $pythonExe (Join-Path $PSScriptRoot '..\verification_api.py') --open-console
+        if ($LASTEXITCODE -ne 0) { throw "Console startup failed." }
         return
     }
     Set-Clipboard -Value $settings.READBACK_API_TOKEN

@@ -4,7 +4,7 @@ Readback checks structured claims against read-only Kubernetes, Prometheus and l
 
 ## Local verification console on Windows
 
-Use the existing Python environment with FastAPI and Uvicorn, kubectl context `kind-readback-sre`, namespace `readback-test`, and the reader role in `deploy/readback-reader.yaml`. Stop the previous API with Ctrl+C. The launcher creates a one-hour reader config, replaces the clipboard with a fresh bearer token and removes the temporary config on normal shutdown. Avoid clipboard history or sync for credentials. Restart to renew the reader.
+Use the existing Python environment with FastAPI and Uvicorn, kubectl context `kind-readback-sre`, namespace `readback-test`, and the reader role in `deploy/readback-reader.yaml`. Stop the previous API with Ctrl+C. The launcher creates a one-hour reader config and removes it on normal shutdown. Add `-OpenConsole` to open the default browser after the server binds. The new tab redeems a single-use code within 60 seconds, removes the fragment from the address bar and loads resources. The session stays in page memory for up to an hour. Disconnect revokes it. A refresh loses it. Restart the launcher for a new tab. This mode leaves the clipboard alone. Without that switch, the launcher copies a fresh API bearer token to the clipboard. Avoid clipboard history or sync for credentials. Restart to renew the reader.
 
 ```powershell
 .\deploy\start-console.ps1 -PythonPath $python

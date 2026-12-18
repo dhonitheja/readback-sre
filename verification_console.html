@@ -90,6 +90,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 </main><script>
 "use strict";
 const $=id=>document.getElementById(id);
+let browserToken="";
 const units={kube_pod_container_status_restarts_total:"count",container_memory_working_set_bytes:"bytes",container_cpu_usage_seconds_total:"seconds"};
 let inventory=[], records=[], advanced=false, busy=false;
 function add(parent,tag,text,cls=""){
@@ -191,12 +192,18 @@ function mode(on){
   preview();
 }
 async function request(path,body){
-  const token=$("token").value.trim();
+  const token=browserToken||$("token").value.trim();
   if(!token) throw Error("Enter the local bearer token.");
   const opts={headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(path.endsWith("/report")?135000:70000)};
   if(body){opts.method="POST";opts.headers["Content-Type"]="application/json";opts.body=body}
   const response=await fetch(path,opts);
-  if(!response.ok) throw Error(response.status===401?"Token rejected.":(await response.json()).detail||"Request failed.");
+  if(response.status===401){
+    browserToken="";
+    $("token").readOnly=false;
+    $("token").placeholder="Paste the current server token";
+    throw Error("Sign-in rejected. Restart with -OpenConsole or use the token from the current server.");
+  }
+  if(!response.ok) throw Error((await response.json()).detail||"Request failed.");
   return response.json();
 }
 function render(){
@@ -385,7 +392,7 @@ action("connect",async()=>{
     const data=await request("/v1/resources");
     inventory=data.resources;fields();reportOptions();
     $("discovery").textContent=data.namespace+" · "+inventory.length+" resources · "+new Date(data.finished_unix*1000).toLocaleString();
-  }catch(e){$("discovery").textContent=e.message+" Check the reader configuration or use JSON."}
+  }catch(e){$("discovery").textContent=e.message;return}
   await refresh();
 });
 action("refresh",refresh);
@@ -409,6 +416,28 @@ $("mode").onclick=()=>mode(!advanced);
 $("source").onchange=()=>{fields();mode(false)};
 $("fields").oninput=preview;$("claim").oninput=preview;
 $("filter").oninput=render;$("token").oninput=clearSession;
-$("clear").onclick=()=>{$("token").value="";clearSession()};
-fields();stats(null);
+$("clear").onclick=()=>{
+  if(browserToken)fetch("/v1/console/logout",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+browserToken}}).catch(()=>{});
+  browserToken="";
+  $("token").value="";$("token").readOnly=false;$("token").placeholder="Paste the current server token";
+  clearSession();
+};
+async function openConsole(){
+  if(!location.hash.startsWith("#login="))return;
+  const code=location.hash.slice(7);
+  history.replaceState(null,"",location.pathname);
+  try{
+    const response=await fetch("/v1/console/login",{method:"POST",cache:"no-store",redirect:"error",
+      headers:{"X-Readback-Code":code},signal:AbortSignal.timeout(10000)});
+    if(!response.ok)throw Error();
+    browserToken=(await response.json()).token;
+    $("token").value="";
+    $("token").readOnly=true;
+    $("token").placeholder="Signed in for this tab · Disconnect to change";
+    $("connect").click();
+  }catch{
+    $("discovery").textContent="Sign-in link unavailable or expired. Restart with -OpenConsole for a fresh tab.";
+  }
+}
+fields();stats(null);openConsole();
 </script></body></html>
