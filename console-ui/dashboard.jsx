@@ -1,3 +1,4 @@
+import {Trend} from './Investigation'
 import React, {useState, useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 
@@ -75,6 +76,7 @@ function Diagnostics({data}){
  return <article className={'diag '+(alert?'risk':'')} key={c.group+c.name}>
  <div className="chartTitle"><Icon id="pod"/>{c.name}<span>{c.state}</span></div>
  <div className="facts">{[['Current exit',c.exit_code],['Previous exit',c.previous_exit],['Last termination',c.previous],['Restarts',c.restarts]].map(([k,v])=><div key={k}>{k}<strong>{v??'—'}</strong></div>)}</div>
+ <Trend container={c}/>
  {oom&&<p>Kubernetes recorded OOMKilled. Compare memory usage with the container limit at termination.</p>}
  {match&&<p><b>Likely restart trigger</b> · The configured shell exits with code {startup.explicit_exit}, matching the previous error. Check the workload command override.</p>}
  {!match&&!oom&&alert&&<p>Check the previous exit and logs before attributing the failure to a dependency.</p>}

@@ -51,6 +51,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 </div>
 <small id="binding">Select a pod to bind its UID.</small>
 <div class="row" style="margin:12px 0"><button id="inspectPod">Inspect pod and events</button><button id="watchPod">Sample 12 times</button><small id="signalStatus" role="status"></small></div>
+<div id="recovery"></div>
 <section id="signals" hidden>
 <h2>Incident evidence</h2>
 <div id="diagnostics"></div><div id="signalsSummary" style="overflow-wrap:anywhere"></div>
@@ -59,7 +60,8 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <h2>Last five minutes</h2>
 <small>Sampling reads status and events every five seconds after each check. Gaps are possible. Rates average the sampled interval. A BackOff event alone cannot establish a crash loop.</small>
 <div id="stateHistory" style="margin:12px 0;overflow-wrap:anywhere"></div>
-<h2>Evidence timeline</h2>
+<div class="spread"><h2>Evidence timeline</h2><label>Show <select id="eventFilter"><option value="all">All entries</option><option value="warning">Warnings</option><option value="status">Status changes</option><option value="event">Events</option></select></label></div>
+<small id="visibleEvents" role="status"></small>
 <small>UTC, oldest first. Repeated events appear once at the latest reported time.</small>
 <div class="scroll" style="max-height:340px"><table><thead><tr><th>Time</th><th>Source</th><th>Resource</th><th>Observation</th></tr></thead><tbody id="timelineTable"></tbody></table></div>
 <pre id="signalReceipt"></pre>
@@ -265,6 +267,7 @@ async function request(path,body,asText=false){
   const response=await fetch(path,opts);
   if(response.status===401){
     stopWatch();
+    window.clearInvestigation?.();
     resetInspection();
     clearRuns();
     browserToken="";
@@ -307,7 +310,8 @@ async function refresh(){
     $("status").textContent=data.state==="valid"?"Audit chain valid · Mean request time "+(data.mean_seconds*1000).toFixed(1)+" ms":"Audit "+data.state;
   }catch(e){$("status").textContent="Audit unavailable. "+e.message}
 }
-function clearSession(){
+function clearSession(keepBaseline=false){
+  if(keepBaseline!==true)window.clearInvestigation?.();
   $("report").value="";$("alias").value="";
   inventory=[];records=[];$("fields").replaceChildren();$("claim").value="";$("filter").value="";
   reportOptions();mode(false);fields();stats(null);$("status").textContent="Audit not loaded.";$("discovery").textContent="Resources not loaded.";
@@ -325,6 +329,7 @@ async function runAction(id,fn){
     finally{controls.forEach(c=>c.disabled=false);busy=false}
 }
 let watchTimer=null, remaining=0;
+window.pauseMonitoring=()=>stopWatch();
 function stopWatch(){
   if(remaining && inspection)$("signalStatus").textContent+=" · Sampling stopped after "+(12-remaining)+" of 12 checks";
   clearTimeout(watchTimer);
@@ -374,6 +379,16 @@ function resetInspection(){
   $("signalStatus").textContent="";
   for(const id of ["stateHistory","signalsSummary","containersTable","timelineTable","signalReceipt"])$(id).replaceChildren();
 }
+function filterTimeline(){
+  const filter=$("eventFilter").value;
+  let shown=0;
+  for(const row of $("timelineTable").rows){
+    row.hidden=filter!=="all"&&!row.classList.contains(filter);
+    if(!row.hidden&&row.cells.length>1)shown++;
+  }
+  $("visibleEvents").textContent=shown+" entries · ";
+}
+$("eventFilter").onchange=filterTimeline;
 window.readPrevious=name=>runAction("previous",()=>inspectPod(name));
 action("inspectPod",()=>inspectPod());
 async function inspectPod(previous_logs){
@@ -402,20 +417,23 @@ async function inspectPod(previous_logs){
     }
     for(const e of data.timeline){
       const tr=add($("timelineTable"),"tr","");
+      tr.className=e.source+(e.warning?" warning":"");
       add(tr,"td",e.utc);add(tr,"td",e.source);add(tr,"td",e.target);
       add(tr,"td",(e.probe_failed?e.probe_failed+" probe failed":e.signal)+(e.count>1?" × "+e.count:""),e.warning?"NOT_VERIFIABLE":"");
     }
     if(!data.timeline.length)add(add($("timelineTable"),"tr",""),"td","No timestamped evidence available.").colSpan=4;
+    filterTimeline();
     const coverage={available:"Events read",partial:"Partial event coverage",unavailable:"Events unavailable. Check reader permissions and capture limits."};
     status.textContent=coverage[data.events]+" · "+data.timeline.filter(x=>x.source==="event").length+" matched event records";
     $("signalReceipt").textContent=[data.scope,"Captured "+new Date(data.capture.started_unix*1000).toISOString(),
       "Evidence SHA-256 "+data.results[0].evidence_input_sha256,
       data.audit?"Audit "+data.audit.id+" · "+data.audit.sha256:"Audit disabled"].join("\n");
     window.updateDiagnostics?.(data);
+    window.observeIncident?.(data);
     inspection=raw;
     $("signals").hidden=false;
     await refresh();
-  }catch(e){status.textContent=e.message}
+  }catch(e){window.captureFailed?.();status.textContent=e.message}
 }
 $("downloadSignals").onclick=()=>{
   if(inspection)downloadFile(inspection,"readback-incident.json","application/json");
@@ -425,6 +443,9 @@ const categories={
   evidence_gap:"Insufficient telemetry",caveat:"Reported limitation",unclassified:"Needs review"
 };
 const runs=new Map();
+window.syncModels=()=>window.modelSummary?.([...runs.values()]);
+window.savePostmortem=text=>downloadFile(text,"readback-postmortem.txt","text/plain");
+
 function clearRuns(){
   runs.clear();
   $("viewPair").hidden=true;
@@ -439,6 +460,7 @@ function saveRun(data,container){
   const counts=Object.fromEntries(Object.keys(categories).map(k=>[k,0]));
   for(const r of data.results)counts[r.category]++;
   runs.set(provider,{key,container,counts,data});
+  window.syncModels();
   $("pairTarget").textContent=[ref.namespace,ref.name,container].join(" / ")+" · UID "+ref.uid;
   const table=$("pairRows");
   table.replaceChildren();
@@ -467,7 +489,7 @@ function saveRun(data,container){
   $("viewPair").textContent="View provider comparison ("+runs.size+"/2)";
 }
 $("viewPair").onclick=()=>$("pair").scrollIntoView({block:"start"});
-$("forgetRuns").onclick=clearRuns;
+$("forgetRuns").onclick=()=>{clearRuns();window.forgetSummary?.()};
 $("exportRuns").onclick=()=>{
   if(!runs.size)return;
   const report={schema:"readback-provider-comparison-v1",exported_utc:new Date().toISOString(),
@@ -611,6 +633,7 @@ $("appendClaim").onclick=()=>{
   }catch(e){$("builderStatus").textContent=e.message}
 };
 function reportTarget(){
+  window.clearSnapshot?.();
   stopWatch();
   resetInspection();
   clearRuns();
@@ -700,7 +723,7 @@ function downloadFile(content,filename,type){
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
 action("connect",async()=>{
-  clearSession();$("discovery").textContent="Discovering resources…";
+  clearSession(true);$("discovery").textContent="Discovering resources…";
   try{
     const data=await request("/v1/resources");
     inventory=data.resources;fields();reportOptions();

@@ -26,6 +26,16 @@ Select **Investigation**, choose a pod and press **Inspect pod and events**. Rev
 
 Choose **Check previous logs** on a regular container to stop sampling and collect a fresh inspection. This checks at most 200 lines and 64 KiB for timeout, error, OOM and connection refused indicators. The collector compares the pod UID, restart count and instance identifiers across the read. It discards inconclusive excerpts on identity changes, empty output or the byte limit. Logs, probe messages and command strings stay out of the response. No external model request is made. Matches alone cannot establish a cause.
 
+## Incident Investigation Center
+
+1. Inspect a failing deployment pod. Select **Pin failure baseline** to retain the snapshot in this tab. The restart chart uses observed samples. Hover or focus on a bar for its timestamp. Filter the timeline to inspect retained warnings.
+2. Review the suggested checks and choose **Approve plan for manual action** if appropriate. This records a local decision only. Readback performs no writes to Kubernetes. Use your own deployment process for any approved change.
+3. Click **Load resources** in the same tab, select the new pod and choose **Start or stop recovery sampling**. Refreshing the browser, disconnecting or changing credentials clears the baseline.
+4. **Recovery observed** requires the same deployment UID and namespace, a confirmed generation, all desired replicas updated, ready and available, and a non-terminating Ready pod with running regular containers. At least three consecutive healthy observations must span ten seconds. Changes in pod UID, generation or restart counters during sampling, failed reads and gaps over 30 seconds reset the sequence. A replacement pod starts its own sequence. This cannot prove service-level recovery or causation.
+5. Choose **Download postmortem** for observations, suggested checks, review time and available audit references. AI draft summaries for the baseline pod are included when available. Each provider still needs separate approval. Downloads include workload identifiers. The browser comparison and approval are local annotations outside the signed-in API's inspection journal.
+
+Run `node --test console-ui/recovery.test.mjs` to exercise recovery rules offline.
+
 ## Inspect Kubernetes incidents
 
 Apply the updated reader role once with `kubectl --context kind-readback-sre apply -f deploy/readback-reader.yaml`. This grants the reader permission to list core Events in readback-test. Select a primary pod and click **Inspect pod and events**. No model keys or Prometheus connection are required. The authenticated POST endpoint `/v1/inspect/live` takes a resource object with namespace, kind Pod, name and UID from discovery. The optional top-level `previous_logs` field selects one regular container by name.

@@ -122,7 +122,8 @@ def replicas(deployment):
     if None in (desired, ready, available, actual):
         return {"state":"incomplete"}
     return dict(state="mismatch" if len({desired,ready,available,actual}) > 1 else "matched",
-                desired=desired, actual=actual, ready=ready, available=available)
+                desired=desired, actual=actual, ready=ready, available=available,
+                generation=generation, updated=number(status.get("updatedReplicas")))
 
 
 def observations(items, ref):
@@ -137,7 +138,9 @@ def observations(items, ref):
     if ready not in ("True","False"):
         ready = "Unknown"
     timeline_entry(timeline, condition.get("lastTransitionTime"), ref["name"], "Ready · "+ready)
-    return dict(chain=chain, ready=ready, containers=container_signals(pod, timeline),
+    terminating = any(item["metadata"].get("deletionTimestamp") for item in
+                      (resolve(items, owner) for owner in chain) if item)
+    return dict(chain=chain, ready=ready, terminating=terminating, containers=container_signals(pod, timeline),
                 replicas=replicas(deployment), timeline=timeline)
 
 
