@@ -108,11 +108,14 @@ def parse_predicate(text, ref, refs):
 
 
 # These are caveats in the draft, never independent evidence of missing logs.
+COPULA = r"(?:is|are|was|were)"
+TIMEOUT_DATA = r"timeout (?:log data|information|status|evidence|check results?)"
 CAVEAT = re.compile(
-    r"(?:no timeout information is available in the pod container app logs"
-    r"|the report is limited by unavailable timeout log data"
-    r"|the log check for timeout results? (?:is|are) unavailable(?:, so log evidence is not assessed)?"
-    r"|(?:timeout )?log (?:data|evidence) (?:is|was) (?:unavailable|inconclusive)"
+    rf"(?:no timeout information {COPULA} available in the (?:pod container app|app container) logs"
+    rf"|(?:the |this )?report {COPULA} limited (?:by|due to) (?:unavailable|missing|inconclusive) {TIMEOUT_DATA}"
+    rf"|(?:the )?log check for timeout results? {COPULA} (?:unavailable|inconclusive)"
+    rf"(?:,? so log evidence (?:{COPULA} not assessed|cannot be assessed|could not be assessed))?"
+    rf"|(?:{TIMEOUT_DATA}|(?:timeout )?log (?:data|evidence)|the timeout log check) {COPULA} (?:unavailable|inconclusive)"
     r"|(?:the )?root cause (?:is not established|is unknown|cannot be determined))\.?", re.I)
 
 
@@ -126,15 +129,10 @@ def extract(report, refs, subjects):
         sentence = sentence.strip()
         if not sentence:
             continue
-        if CAVEAT.fullmatch(" ".join(sentence.split())):
-            if len(rows) >= 50:
-                raise ValueError("Too many clauses")
-            rows.append(dict(claim_index=len(rows), text=sentence, verdict="NOT_VERIFIABLE",
-                             reason="reported_limitation"))
-            continue
+        caveat = CAVEAT.fullmatch(" ".join(sentence.split()))
         # Never promote fragments from a question, conditional or quoted block.
         guarded = bool(re.search(r"[?\u201c\u201d\u0022]|\b(?:if|unless|assuming|either|or|yesterday|previously|earlier|formerly|ago|historically|reportedly|hypothetically|maybe|possibly)\b", sentence, re.I))
-        clauses = [sentence] if guarded else re.split(r",\s+(?:and\s+)?|\s+and\s+", sentence, flags=re.I)
+        clauses = [sentence] if guarded or caveat else re.split(r",\s+(?:and\s+)?|\s+and\s+", sentence, flags=re.I)
         active = None
         for fragment in clauses:
             original = fragment.strip()
@@ -158,7 +156,10 @@ def extract(report, refs, subjects):
                 row.update(resource=active, **parsed)
             else:
                 active = None
-                reason = "cause_not_established" if CAUSE.search(original) else "outside_supported_language"
+                if CAVEAT.fullmatch(text):
+                    reason = "reported_limitation"
+                else:
+                    reason = "cause_not_established" if CAUSE.search(original) else "outside_supported_language"
                 row.update(verdict="NOT_VERIFIABLE", reason=reason)
             rows.append(row)
     if not rows:

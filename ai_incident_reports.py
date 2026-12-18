@@ -23,7 +23,9 @@ The pod has N restarts.
 The pod container app metric kube_pod_container_status_restarts_total is N count latest.
 The pod container app logs contain timeout in the last 300 seconds.
 Use the log sentence only if timeout_matched is true. Keep the name app as an alias.
-Finish with one short sentence describing the most important limitation.
+If timeout_matched is null, finish with exactly: The timeout log check is inconclusive.
+Otherwise finish with exactly: Root cause is not established.
+Do not add other limitation sentences or claim logs are unavailable.
 Observations: """
 
 

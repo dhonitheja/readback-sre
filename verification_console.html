@@ -79,6 +79,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <div class="row"><button class="primary" id="checkReport">Verify report</button><button id="example">Use example</button><button id="erase">Clear report</button></div>
 <p role="status" id="reportStatus"></p>
 <div id="analysis" hidden>
+<button id="viewPair" hidden>View provider comparison</button>
 <div id="comparison">
 <div id="originalPanel" hidden><h2>Original AI draft</h2><small id="generation"></small><pre id="original"></pre></div>
 <div><h2>Corrected report</h2><pre id="corrected"></pre></div>
@@ -293,6 +294,7 @@ const categories={
 const runs=new Map();
 function clearRuns(){
   runs.clear();
+  $("viewPair").hidden=true;
   $("pair").hidden=true;
   $("pairRows").replaceChildren();
   $("pairTarget").textContent="";
@@ -327,7 +329,10 @@ function saveRun(data,container){
   $("pairHint").textContent=runs.size===2?"Both drafts checked independently. Capture times and evidence can differ.":
     "Switch provider above and approve a separate request to fill the other column.";
   $("pair").hidden=false;
+  $("viewPair").hidden=false;
+  $("viewPair").textContent="View provider comparison ("+runs.size+"/2)";
 }
+$("viewPair").onclick=()=>$("pair").scrollIntoView({block:"start"});
 $("forgetRuns").onclick=clearRuns;
 $("exportRuns").onclick=()=>{
   if(!runs.size)return;
@@ -385,6 +390,7 @@ action("aiSend",async()=>{
   }catch(e){$("aiStatus").textContent=e.message+" Preview again before retrying."}
 });
 function resetReport(){
+  $("viewPair").hidden=true;
   clearDraft();
   $("analysis").hidden=true;
   $("claims").replaceChildren();
@@ -519,7 +525,7 @@ async function displayReport(data){
       const detail=reason||(r.observed!==undefined?"Observed "+r.observed:"Missing or incomplete observation");
       add(tr,"td",(r.source?r.source+" · ":"")+detail+(r.sample_unix?" · "+r.sample_unix:""));
     }
-    status.textContent=Object.entries(counts).map(([v,n])=>n+" "+v.toLowerCase().replaceAll("_"," ")).join(" · ");
+    status.textContent=Object.entries(counts).map(([v,n])=>n+" "+(n>1&&v==="Reported limitation"?"reported limitations":v.toLowerCase().replaceAll("_"," "))).join(" · ");
     $("reportReceipt").textContent=JSON.stringify({...data,original_report:undefined,results:data.results.map(({text,...row})=>row)},null,2);
     $("analysis").hidden=false;
     await refresh();

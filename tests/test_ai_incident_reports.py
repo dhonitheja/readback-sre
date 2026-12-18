@@ -217,3 +217,36 @@ class AIReportTests(unittest.TestCase):
         self.assertEqual([r["category"] for r in result["results"]],
                          ["supported","evidence_gap","caveat","caveat"])
         self.assertEqual(result["results"][1]["verdict"],"INSUFFICIENT_TELEMETRY")
+
+    def test_live_provider_caveat_variants(self):
+        facts = ("The pod is Running.\nThe pod has 0 restarts.\n"
+                 f"The pod container app metric {RESTARTS} is 0 count latest.\n")
+        for name, ending, count in [
+            ("openai", "No timeout information is available in the app container logs.\n"
+                       "The report is limited due to unavailable timeout status.", 2),
+            ("claude", "The log check for timeout results were unavailable, "
+                       "so log evidence cannot be assessed.", 1),
+            ("claude", "The timeout log check is inconclusive.", 1)]:
+            with self.subTest(provider=name, ending=ending):
+                self.doc["provider"] = name
+                draft = facts + ending
+                self.post.return_value = (
+                    {"choices":[{"finish_reason":"stop","message":{"content":draft}}]}
+                    if name == "openai" else
+                    {"stop_reason":"end_turn","content":[{"type":"text","text":draft}]})
+                result = self.generate(self.preview()["preview_id"]).json()
+                rows = result["results"]
+                self.assertEqual([r["category"] for r in rows], ["supported"]*3 + ["caveat"]*count)
+                self.assertTrue(all(r["verdict"] == "NOT_VERIFIABLE" for r in rows[3:]))
+                self.assertNotIn("Unsupported causal wording", result["corrected_report"])
+                self.assertEqual(rows[-1]["text"], ending.splitlines()[-1])
+
+    def test_limitation_cannot_hide_incident_cause_or_prove_absence(self):
+        self.post.return_value["choices"][0]["message"]["content"] = (
+            "The outage was due to unavailable timeout status. "
+            "The report is limited due to unavailable timeout status and the database caused the outage. "
+            "No timeouts occurred.")
+        rows = self.generate(self.preview()["preview_id"]).json()["results"]
+        self.assertEqual([r["category"] for r in rows],
+                         ["unsupported_cause","caveat","unsupported_cause","unclassified"])
+        self.assertTrue(all(r["verdict"] == "NOT_VERIFIABLE" for r in rows))
