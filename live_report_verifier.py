@@ -21,11 +21,17 @@ RESTARTS = "kube_pod_container_status_restarts_total"
 
 
 def assertion(text):
-    phase = re.fullmatch(r"(?:(?:is|is currently|currently is|phase is|phase:|is in phase) )?([a-z]+)", text)
+    phase_form = re.fullmatch(r"is (?:currently )?in (?:the )?([a-z]+) phase", text)
+    if phase_form and phase_form[1] in PHASES:
+        return "phase", PHASES[phase_form[1]]
+    if text == "has no restarts":
+        return "pod_restart_count", 0
+    phase = re.fullmatch(r"(?:(?:is|is currently|currently is|phase is|phase:|is in phase|current phase is) )?([a-z]+)", text)
     if phase and phase[1] in PHASES:
         return "phase", PHASES[phase[1]]
     for pattern in (r"(?:has )?restarted " + COUNT + r" times?",
-                    r"(?:has |shows )?" + COUNT + r" restarts?",
+                    r"has a restart count of " + COUNT,
+                    r"(?:has |shows |has recorded |reports )?" + COUNT + r" restarts?",
                     r"(?:restart count|restarts)(?: is|:)? " + COUNT):
         match = re.fullmatch(pattern, text)
         if match:
@@ -101,6 +107,15 @@ def parse_predicate(text, ref, refs):
     return None
 
 
+# These are caveats in the draft, never independent evidence of missing logs.
+CAVEAT = re.compile(
+    r"(?:no timeout information is available in the pod container app logs"
+    r"|the report is limited by unavailable timeout log data"
+    r"|the log check for timeout results? (?:is|are) unavailable(?:, so log evidence is not assessed)?"
+    r"|(?:timeout )?log (?:data|evidence) (?:is|was) (?:unavailable|inconclusive)"
+    r"|(?:the )?root cause (?:is not established|is unknown|cannot be determined))\.?", re.I)
+
+
 def extract(report, refs, subjects):
     if not isinstance(report, str) or not 1 <= len(report) <= 12000:
         raise ValueError("Report length")
@@ -110,6 +125,12 @@ def extract(report, refs, subjects):
     for sentence in re.split(r"(?<=\.)\s+|[;\r\n]+", report):
         sentence = sentence.strip()
         if not sentence:
+            continue
+        if CAVEAT.fullmatch(" ".join(sentence.split())):
+            if len(rows) >= 50:
+                raise ValueError("Too many clauses")
+            rows.append(dict(claim_index=len(rows), text=sentence, verdict="NOT_VERIFIABLE",
+                             reason="reported_limitation"))
             continue
         # Never promote fragments from a question, conditional or quoted block.
         guarded = bool(re.search(r"[?\u201c\u201d\u0022]|\b(?:if|unless|assuming|either|or|yesterday|previously|earlier|formerly|ago|historically|reportedly|hypothetically|maybe|possibly)\b", sentence, re.I))
@@ -124,6 +145,7 @@ def extract(report, refs, subjects):
             text = " ".join(original.lower().removesuffix(".").split())
             text = re.sub(r"^(?:[-*•]|[0-9]+[)]) ", "", text)
             text = re.sub(r"`([a-z0-9.-]+)`", r"\1", text)
+            text = re.sub(r"^(the pod|this pod|the selected pod)'s (phase|restart count) ", r"\1 \2 ", text)
             subject = next((s for s in prefixes if text.startswith((s+" ", s+": "))), None)
             if subject:
                 active = subjects[subject]
@@ -241,7 +263,13 @@ def corrected(rows, primary):
                          f"Kubernetes reported {row['kubernetes_container_restarts']} restarts and Prometheus "
                          f"reported {row['observed']} at {row['sample_unix']}. Capture times differ.")
     lines.append("Root cause is not established.")
-    unresolved = [str(r["claim_index"]+1) for r in rows if r["verdict"] not in ("VERIFIED", "CONTRADICTED")]
+    for reason, label in (("reported_limitation", "Reported caveats, unconfirmed"),
+                          ("cause_not_established", "Unsupported causal wording")):
+        indices = [str(r["claim_index"]+1) for r in rows if r.get("reason") == reason]
+        if indices:
+            lines.append(label + " [claims " + ", ".join(indices) + "]")
+    unresolved = [str(r["claim_index"]+1) for r in rows
+                  if r["verdict"] not in ("VERIFIED", "CONTRADICTED") and r.get("reason") != "reported_limitation"]
     if unresolved:
         lines.append("Needs review: " + ", ".join(unresolved))
     return "\n".join(lines)
@@ -277,5 +305,12 @@ def verify_report(doc, *, agent_container=None):
         if time.time() - evidence["capture"]["started_unix"] > 60:
             for row in named:
                 row.update(verdict=MISSING, reason="stale_capture")
+    for row in rows:
+        row["category"] = {
+            "VERIFIED": "supported", "CONTRADICTED": "contradiction", MISSING: "evidence_gap"
+        }.get(row["verdict"], {
+            "cause_not_established": "unsupported_cause",
+            "reported_limitation": "caveat"
+        }.get(row.get("reason"), "unclassified"))
     result["corrected_report"] = corrected(rows, doc["resource"])
     return result

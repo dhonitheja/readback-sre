@@ -26,6 +26,10 @@ pre{max-height:320px;overflow:auto}textarea{min-height:240px}
 .scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
 td,th{text-align:left;padding:10px 8px;border-bottom:1px solid #283649;vertical-align:top}
 td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:block;margin-top:8px}
+#pair{border-top:1px solid #33435a;margin-top:20px;padding-top:18px;overflow-wrap:anywhere}
+#pair table{table-layout:fixed;margin:10px 0;min-width:500px}
+#pair th:first-child{width:26%}
+#claims .flag{border-left:3px solid #ff9292;background:#281f2a}
 @media(max-width:760px){.grid{grid-template-columns:1fr}#stats{grid-template-columns:1fr 1fr;gap:8px}section,.stat{padding:14px}}
 </style></head><body>
 <header><i>✓</i> Readback SRE <span><small>LOCAL &nbsp; / &nbsp; READ ONLY</small></span></header>
@@ -83,6 +87,16 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <details><summary>Evidence hashes and audit receipt</summary><pre id="reportReceipt"></pre></details>
 <button id="download">Download corrected report</button>
 </div>
+</section>
+<section id="pair" hidden>
+<h2>OpenAI and Claude comparison</h2>
+<small id="pairTarget"></small>
+<p id="pairHint"></p>
+<div class="scroll"><table><thead><tr><th>Latest successful run</th><th>OpenAI</th><th>Claude</th></tr></thead>
+<tbody id="pairRows"></tbody></table></div>
+<p>Counts describe draft statements. A contradiction can reflect a change between captures. Reported limitations remain unconfirmed.</p>
+<div class="row"><button id="exportRuns">Download comparison JSON</button><button id="forgetRuns">Clear comparison</button></div>
+<small>Kept in this tab only. Downloads include resource identifiers, drafts, corrected reports, evidence references and available audit receipts.</small>
 </section>
 <div class="grid"><section><h2>Verify a claim</h2>
 <label>Claim type<select id="source">
@@ -217,6 +231,7 @@ async function request(path,body){
   if(body){opts.method="POST";opts.headers["Content-Type"]="application/json";opts.body=body}
   const response=await fetch(path,opts);
   if(response.status===401){
+    clearRuns();
     browserToken="";
     $("token").readOnly=false;
     $("token").placeholder="Paste the current server token";
@@ -271,6 +286,56 @@ function action(id,fn){
     finally{controls.forEach(c=>c.disabled=false);busy=false}
   };
 }
+const categories={
+  supported:"Verified",contradiction:"Contradicted",unsupported_cause:"Unsupported cause",
+  evidence_gap:"Insufficient telemetry",caveat:"Reported limitation",unclassified:"Needs review"
+};
+const runs=new Map();
+function clearRuns(){
+  runs.clear();
+  $("pair").hidden=true;
+  $("pairRows").replaceChildren();
+  $("pairTarget").textContent="";
+}
+function saveRun(data,container){
+  const ref=data.resource,provider=data.generation.provider;
+  const key=JSON.stringify([ref.namespace,ref.name,ref.uid,container]);
+  if(runs.size && runs.values().next().value.key!==key)clearRuns();
+  const counts=Object.fromEntries(Object.keys(categories).map(k=>[k,0]));
+  for(const r of data.results)counts[r.category]++;
+  runs.set(provider,{key,container,counts,data});
+  $("pairTarget").textContent=[ref.namespace,ref.name,container].join(" / ")+" · UID "+ref.uid;
+  const table=$("pairRows");
+  table.replaceChildren();
+  function line(label,read,cls=""){
+    const tr=add(table,"tr","");
+    add(tr,"th",label).scope="row";
+    for(const name of ["openai","claude"]){
+      const run=runs.get(name);
+      const value=run?read(run):"—";
+      add(tr,"td",value,value && run?cls:"");
+    }
+  }
+  line("Model",r=>r.data.generation.model);
+  line("Preview (UTC)",r=>new Date(r.data.generation.preview_capture.started_unix*1000).toISOString());
+  line("Generation",r=>(r.data.generation.generation_ms/1000).toFixed(2)+" s");
+  for(const [key,label] of Object.entries(categories))
+    line(label,r=>r.counts[key],{supported:"VERIFIED",contradiction:"CONTRADICTED",unsupported_cause:"CONTRADICTED"}[key]);
+  line("Statements to flag",r=>r.data.results.filter(x=>["contradiction","unsupported_cause"].includes(x.category))
+    .map(x=>"#"+(x.claim_index+1)+" "+x.text).join(" • ")||"None");
+  line("Audit ID",r=>r.data.audit?.id||"Disabled");
+  $("pairHint").textContent=runs.size===2?"Both drafts checked independently. Capture times and evidence can differ.":
+    "Switch provider above and approve a separate request to fill the other column.";
+  $("pair").hidden=false;
+}
+$("forgetRuns").onclick=clearRuns;
+$("exportRuns").onclick=()=>{
+  if(!runs.size)return;
+  const report={schema:"readback-provider-comparison-v1",exported_utc:new Date().toISOString(),
+    scope:"Latest successful runs in this tab. Independent captures may differ. Counts describe statements, not model accuracy.",
+    runs:Array.from(runs.values(),({container,counts,data})=>({container,counts,...data}))};
+  downloadFile(JSON.stringify(report,null,2),"readback-provider-comparison.json","application/json");
+};
 let pendingDraft=null;
 function dropPreview(){
   pendingDraft=null;
@@ -286,7 +351,7 @@ function clearDraft(){
   $("generation").textContent="";
 }
 $("aiProvider").onchange=resetReport;
-$("aiContainer").onchange=resetReport;
+$("aiContainer").onchange=()=>{clearRuns();resetReport()};
 $("aiCancel").onclick=()=>{dropPreview();$("aiStatus").textContent="Cancelled. No request sent."};
 action("aiPreview",async()=>{
   resetReport();
@@ -309,6 +374,7 @@ action("aiSend",async()=>{
   try{
     const data=await request("/v1/ai/generate",JSON.stringify({preview_id:pending.id,approve:true}));
     const meta=data.generation;
+    saveRun(data,pending.container);
     $("originalPanel").hidden=false;
     $("comparison").className="grid";
     $("original").textContent=data.original_report;
@@ -388,6 +454,7 @@ $("appendClaim").onclick=()=>{
   }catch(e){$("builderStatus").textContent=e.message}
 };
 function reportTarget(){
+  clearRuns();
   $("refAdd").value="";buildFields();
   resetReport();
   const pod=selected("subject")?.resource;
@@ -436,10 +503,13 @@ async function displayReport(data){
     $("corrected").textContent=lines.join("\n");
     const counts={};
     for(const r of data.results){
-      counts[r.verdict]=(counts[r.verdict]||0)+1;
+      const label=categories[r.category]||r.verdict;
+      counts[label]=(counts[label]||0)+1;
       const tr=add($("claims"),"tr","");
-      add(tr,"td",r.claim_index+1);add(tr,"td",r.text);add(tr,"td",r.verdict,r.verdict);
-      const reason={cause_not_established:"No causal evidence",outside_supported_language:"Outside supported wording",
+      if(["contradiction","unsupported_cause"].includes(r.category))tr.className="flag";
+      add(tr,"td",r.claim_index+1);add(tr,"td",r.text);
+      add(tr,"td",r.verdict,r.verdict);
+      const reason={reported_limitation:"Reported limitation · unconfirmed",cause_not_established:"Unsupported cause · no causal evidence",outside_supported_language:"Outside supported wording",
                     identity_unresolved:"Resource UID unresolved",parent_not_bound:"Controller absent from selection",
         container_unresolved:"Regular container missing",metrics_disabled:"Enable Prometheus on the launcher",
         missing_uid_series:"No UID-matched series",stale_sample:"Sample over 60 seconds old",
@@ -454,10 +524,11 @@ async function displayReport(data){
     $("analysis").hidden=false;
     await refresh();
 }
-$("download").onclick=()=>{
+$("download").onclick=()=>downloadFile($("corrected").textContent,"readback-corrected-report.txt","text/plain");
+function downloadFile(content,filename,type){
   const link=document.createElement("a");
-  link.href=URL.createObjectURL(new Blob([$("corrected").textContent],{type:"text/plain;charset=utf-8"}));
-  link.download="readback-corrected-report.txt";link.click();
+  link.href=URL.createObjectURL(new Blob([content],{type:type+";charset=utf-8"}));
+  link.download=filename;link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
 action("connect",async()=>{

@@ -35,6 +35,14 @@ Use `-Provider claude` for Claude or omit `-Provider` to enable both. Use the sa
 
 The authenticated JSON endpoints are `POST /v1/ai/preview` with `provider`, a UID-bound pod `resource` and `container`, followed by `POST /v1/ai/generate` with the returned `preview_id` and boolean `approve: true`. Only the newest preview per bearer credential is usable. The audit journal records verdicts and hashes without storing draft text. The download contains the corrected report. This feature is limited to one selected pod and container per draft. Manual verification still supports multiple pods.
 
+### Compare two verified drafts
+
+Enable both providers by omitting `-Provider`. Keep the same tab, pod UID and container. Preview and approve each provider separately. Each approval makes one billable request. Switching providers keeps the latest successful result per provider below the report. A failed attempt leaves the previous success visible with its original timestamp. Reloading resources, changing targets, disconnecting or refreshing the page clears the comparison.
+
+**Download comparison JSON** saves the available runs locally, including original text, corrected reports, per-statement categories, evidence hashes and audit receipts when enabled. Check identifiers and text before sharing. The receipts cover individual checks. They do not sign the comparison file. Separate captures can differ, so these counts cannot rank the models.
+
+The parser accepts bounded variants such as “The pod is in the Running phase” and “The pod has a restart count of five”. Explicit log caveats remain NOT_VERIFIABLE and appear separately from missing telemetry. Contradictions and unsupported causal wording are flagged for review. A flag alone cannot prove that a model invented a fact.
+
 ## Verify an incident report
 
 In the console, load resources, select **Primary pod**, and paste text into **Verify an incident report**. Choose **Use example** for a local demo. An optional alias such as `API` explicitly maps “the API pod” to that selection. Readback never guesses a pod by substring. Check the displayed UID before submitting. The download contains the corrected findings, scope, capture time when available, and audit receipt when configured.

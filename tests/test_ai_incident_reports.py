@@ -190,3 +190,30 @@ class AIReportTests(unittest.TestCase):
             self.assertIn(message, res.text)
             self.assertNotIn("private-marker", res.text)
         self.assertEqual(self.post.call_count, 3)
+
+    def test_report_categories_and_paraphrases(self):
+        self.post.return_value["choices"][0]["message"]["content"] = (
+            "The pod is currently in the Running phase. The pod's restart count is five. "
+            "The pod has no restarts. The database caused the outage. "
+            "The log check for timeout results are unavailable, so log evidence is not assessed. "
+            "No timeout information is available in the pod container app logs. "
+            "The report is limited by unavailable timeout log data. "
+            "The pod might be Running. The pod is not Running.")
+        result = self.generate(self.preview()["preview_id"]).json()
+        self.assertEqual([r["category"] for r in result["results"]],
+                         ["supported","contradiction","supported","unsupported_cause",
+                          "caveat","caveat","caveat","unclassified","unclassified"])
+        self.assertTrue(all(r["verdict"]=="NOT_VERIFIABLE" for r in result["results"][3:]))
+        self.assertIn("Needs review: 4, 8, 9",result["corrected_report"])
+        self.logs.assert_called_once()
+
+    def test_evidence_gap_is_distinct_from_caveat(self):
+        self.logs.return_value["results"][0]["verdict"]="INSUFFICIENT_TELEMETRY"
+        self.post.return_value["choices"][0]["message"]["content"] = (
+            "The pod has a restart count of zero. "
+            "The pod container app logs contain timeout in the last 300 seconds. "
+            "Timeout log data is unavailable. Root cause is not established.")
+        result = self.generate(self.preview()["preview_id"]).json()
+        self.assertEqual([r["category"] for r in result["results"]],
+                         ["supported","evidence_gap","caveat","caveat"])
+        self.assertEqual(result["results"][1]["verdict"],"INSUFFICIENT_TELEMETRY")
