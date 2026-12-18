@@ -22,8 +22,78 @@ export function Trend({container}){
 const waiting=message=>({series:[],message,passed:false})
 let base=null, latest=null, reviewed=null, providers=[], result=waiting('No baseline')
 const root=createRoot(document.getElementById('recovery'))
+let enabled=false, cases=[], version=0, notice='', restored=false
+const shelf=createRoot(document.getElementById('incidentShelf'))
+function showShelf(){
+  shelf.render(<section className="shelf">
+    <div className="spread"><b>Saved investigations · {cases.length}</b>
+      <button onClick={()=>window.withArchive(window.loadArchive)}>Refresh history</button></div>
+    <small role="status">{notice||(enabled?'Local SQLite · Pin a failure to save it.':'Tab only · Restart with -SaveIncidents to retain investigations.')}</small>
+    {cases.length>0&&<div className="scroll">{cases.map(item=>
+      <div key={item.id} className="spread caseRow">
+        <span><b>{item.name}</b> · {item.state} · {utc(item.modified)} · {item.id.slice(0,8)}</span>
+        <button onClick={()=>window.withArchive(()=>restore(item.id))}>Open investigation</button>
+      </div>)}</div>}
+  </section>)
+}
+window.loadArchive=async()=>{
+  try{
+    const info=await window.archiveRequest()
+    enabled=info.enabled
+    cases=info.cases
+    notice=''
+  }catch{cases=[];notice='History unavailable. Check the server and audit path.'}
+  showShelf()
+}
+window.clearShelf=()=>{
+  cases=[]
+  enabled=false
+  notice=''
+  shelf.render(null)
+}
+async function restore(id){
+  try{
+    const saved=await window.archiveRequest({action:'open',id})
+    window.clearCurrentInspection()
+    base=saved.before
+    latest=base
+    providers=[]
+    version=saved.version
+    reviewed=saved.approved?'Plan approved for manual action at '+utc(saved.approved):null
+    result=waiting(reviewed?'Select a pod and sample it to check recovery.':'Review the saved plan.')
+    for(const sample of saved.samples){
+      latest=sample
+      result=advance(base,result.series,sample)
+    }
+    restored=true
+    notice='Opened a saved capture. Select a pod to collect new evidence.'
+    draw()
+    document.getElementById('recovery').scrollIntoView()
+  }catch{notice='Unable to reopen. Check the audit journal and refresh history.'}
+  showShelf()
+}
+async function write(action,data,reset=false){
+  try{
+    const doc={action,id:base.audit.id}
+    if(action!=='pin')doc.version=version
+    if(data){doc.sample=data.audit.id;doc.reset=reset}
+    const saved=await window.archiveRequest(doc)
+    version=saved.version
+    await window.loadArchive()
+    notice='Saved to the local incident journal.'
+    showShelf()
+    return saved
+  }catch{
+    notice='Change not saved. Reopen the saved investigation or check the journal.'
+    showShelf()
+    return null
+  }
+}
+
 function draw(){root.render(<Center before={base} current={latest} decision={reviewed} outcome={result} models={providers}/>)}
 function reset(){
+  version=0
+  restored=false
   base=null
   reviewed=null
   providers=[]
@@ -41,9 +111,17 @@ window.captureFailed=()=>{
   if(base)result=waiting('Inspection failed. Collect fresh samples.')
   draw()
 }
-window.observeIncident=data=>{
+window.observeIncident=async data=>{
+  restored=false
   latest=data
-  if(base&&reviewed)result=advance(base,result.series,data)
+  if(base&&reviewed){
+    const restart=!result.series.length
+    result=advance(base,result.series,data)
+    if(version&&sameDeployment(base,data)){
+      const saved=await write('sample',data,restart)
+      if(!saved&&base)result=waiting('Sample not saved. Reopen the last saved capture.')
+    }
+  }
   else if(base&&!sameDeployment(base,data))result=waiting('Different deployment. The plan below applies only to the pinned baseline.')
   draw()
 }
@@ -69,22 +147,26 @@ function Snapshot({title,data}){
 function Center({before,current,decision,outcome,models}){
   const data=before||current
   if(!data)return null
-  function pin(){
+  async function pin(){
     if(!current||current!==latest||!failed(current)||!workload(current)?.uid)return
     base=current
+    if(enabled && !(await write("pin"))){reset();return}
+    if(!base)return
     result=waiting('Review the proposed steps before checking recovery.')
     window.syncModels()
     draw()
   }
-  function approve(){
+  async function approve(){
     window.pauseMonitoring()
-    reviewed='Plan approved for manual action at '+utc(Date.now()/1000)
+    const saved=version?await write('approve'):null
+    if(!base || (version&&!saved))return
+    reviewed='Plan approved for manual action at '+utc(saved?.approved??Date.now()/1000)
     result=waiting('Apply any approved change outside Readback. Reload resources, select the replacement pod and sample it.')
     draw()
   }
   const after=before&&current&&sameDeployment(before,current)&&current!==before&&current.capture.started_unix>data.capture.finished_unix?current:null
   return <article className={'center'+(outcome.passed?' recovered':'')}>
-    <div className="spread"><div><div className="eyebrow">Incident investigation</div>
+    <div className="spread"><div><div className="eyebrow">{restored?"Saved investigation · Historical snapshot":"Incident investigation"}</div>
       <h2>{workload(data)?.name||data.chain[0].name}</h2></div>
       <b className="badge">{before?outcome.passed?'Recovery observed':decision?'Plan approved':'Baseline pinned':failed(data)?'Degraded':'Inspection'}</b></div>
     {before&&<div className="snapshots"><Snapshot title="Before" data={before}/><Snapshot title="Latest" data={after}/></div>}
@@ -94,12 +176,12 @@ function Center({before,current,decision,outcome,models}){
     {decision&&<small>{decision}. Requires 3 healthy samples over at least 10 seconds. Gaps over 30 seconds reset the check.</small>}
     {models.map(row=><p key={row}>{row}</p>)}
     <div className="logrow">
-      {!before&&failed(data)&&workload(data)?.uid&&<button className="primary" onClick={pin}>Pin failure baseline</button>}
-      {before&&!decision&&<button className="primary" onClick={approve}>Approve plan for manual action</button>}
+      {!before&&failed(data)&&workload(data)?.uid&&<button className="primary" onClick={()=>window.withArchive(pin)}>Pin failure baseline</button>}
+      {before&&!decision&&<button className="primary" onClick={()=>window.withArchive(approve)}>Approve plan for manual action</button>}
       {decision&&<button onClick={()=>document.getElementById('watchPod').click()}>Start or stop recovery sampling</button>}
       <button onClick={()=>window.savePostmortem(postmortem(data,after,outcome,decision,models))}>Download postmortem</button>
-      {before&&<button onClick={reset}>Release baseline</button>}
+      {before&&<button onClick={()=>window.withArchive(()=>{latest=null;reset()})}>Release baseline</button>}
     </div>
-    <small>Read only · Approval stays in this tab. No command is executed. Export before refreshing the page.</small>
+    <small>Read only · No command is executed. {version?"Saved history is available after sign-in. AI summaries stay in this tab.":"Export before closing this tab."}</small>
   </article>
 }

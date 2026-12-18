@@ -43,6 +43,10 @@ def append(path,source,claims,result,elapsed):
                 "previous":previous}
         fingerprint=digest(record)
         db.execute("INSERT INTO audit VALUES (?,?,?)",(count+1,canonical(record).decode(),fingerprint))
+        if source=="/v1/inspect/live":
+            from incident_store import enabled, retain
+            if enabled():
+                retain(db,record,count+1,result)
         db.commit()
         return {"id":record["id"],"sha256":fingerprint}
     finally:

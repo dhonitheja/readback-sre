@@ -26,11 +26,25 @@ Select **Investigation**, choose a pod and press **Inspect pod and events**. Rev
 
 Choose **Check previous logs** on a regular container to stop sampling and collect a fresh inspection. This checks at most 200 lines and 64 KiB for timeout, error, OOM and connection refused indicators. The collector compares the pod UID, restart count and instance identifiers across the read. It discards inconclusive excerpts on identity changes, empty output or the byte limit. Logs, probe messages and command strings stay out of the response. No external model request is made. Matches alone cannot establish a cause.
 
+## Reopen saved investigations
+
+Start the console with optional local persistence enabled.
+
+```powershell
+.\deploy\start-console.ps1 -PythonPath $python -OpenConsole -SaveIncidents -AuditPath "D:\Ideas\Readback-SRE-Audit\verification.sqlite3"
+```
+
+Use **Pin failure baseline** and wait for **Saved to the local incident journal**. Approval and subsequent same-deployment samples save automatically. After closing the tab, restart the launcher with the same options and select **Investigation → Saved investigations → Open investigation**. The dashboard recomputes the historical assessment from saved evidence. Choose **Download postmortem** to regenerate the text. Sampling only runs while the tab is open. A restored assessment does not establish current health.
+
+This option stores inspection snapshots including workload names, UIDs, timestamps, event signals and log indicators in the local SQLite file. Keep the file private and use a separate audit path per cluster. The archive groups cases by configured context name and namespace. Unpinned captures are retained until a subsequent inspection prunes those more than 100 journal entries behind. Pinned baselines and up to 12 recent samples per case survive release and restart. Release only clears the current selection. Disabling the switch stops archive reads and writes and leaves stored data in place.
+
+Inspection digests are checked against the audit journal. Case links and approval times are local annotations outside the hash chain. AI drafts and comparison summaries remain in the original tab. Earlier hash-only records cannot reconstruct lost snapshots. Authenticated clients use GET /v1/incidents for history and POST /v1/incidents for pin, approve, sample and open actions. Writes reference collector receipts and check case versions.
+
 ## Incident Investigation Center
 
 1. Inspect a failing deployment pod. Select **Pin failure baseline** to retain the snapshot in this tab. The restart chart uses observed samples. Hover or focus on a bar for its timestamp. Filter the timeline to inspect retained warnings.
 2. Review the suggested checks and choose **Approve plan for manual action** if appropriate. This records a local decision only. Readback performs no writes to Kubernetes. Use your own deployment process for any approved change.
-3. Click **Load resources** in the same tab, select the new pod and choose **Start or stop recovery sampling**. Refreshing the browser, disconnecting or changing credentials clears the baseline.
+3. Click **Load resources** in the same tab, select the new pod and choose **Start or stop recovery sampling**. Refreshing the browser, disconnecting or changing credentials clears the in-memory selection. Reopen saved cases from history.
 4. **Recovery observed** requires the same deployment UID and namespace, a confirmed generation, all desired replicas updated, ready and available, and a non-terminating Ready pod with running regular containers. At least three consecutive healthy observations must span ten seconds. Changes in pod UID, generation or restart counters during sampling, failed reads and gaps over 30 seconds reset the sequence. A replacement pod starts its own sequence. This cannot prove service-level recovery or causation.
 5. Choose **Download postmortem** for observations, suggested checks, review time and available audit references. AI draft summaries for the baseline pod are included when available. Each provider still needs separate approval. Downloads include workload identifiers. The browser comparison and approval are local annotations outside the signed-in API's inspection journal.
 

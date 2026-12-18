@@ -110,6 +110,32 @@ async def audit_history(request: Request):
     except (OSError,sqlite3.Error,ValueError,RuntimeError,KeyError,TypeError):
         raise HTTPException(503,"Audit unavailable or integrity check failed") from None
 
+@app.get("/v1/incidents")
+@app.post("/v1/incidents")
+async def incidents(request: Request):
+    from incident_store import archive
+    authorize(request)
+    if request.url.query:
+        raise HTTPException(422,"Unexpected query")
+    doc=None
+    try:
+        if request.method=="POST":
+            if request.headers.get("content-type","").split(";")[0].strip().lower()!="application/json":
+                raise HTTPException(415,"JSON required")
+            body=bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body)>1024:
+                    raise HTTPException(413,"Request too large")
+            doc=loads(body)
+            if not isinstance(doc,dict):
+                raise HTTPException(422,"Expected an investigation action")
+        return JSONResponse(await run_in_threadpool(archive,doc),headers={"Cache-Control":"no-store"})
+    except (TypeError, ValueError, RecursionError):
+        raise HTTPException(422,"Invalid investigation request") from None
+    except (RuntimeError, sqlite3.Error, OSError, KeyError, IndexError):
+        raise HTTPException(503,"Incident storage or integrity check failed") from None
+
 @app.post("/v1/inspect/live")
 @app.post("/v1/ai/preview")
 @app.post("/v1/ai/generate")

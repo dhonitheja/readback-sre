@@ -91,3 +91,7 @@ textarea{font-family:Consolas,monospace}
 #timelineTable .warning{background:#fff6e7}
 #eventFilter{width:auto;margin-left:6px}
 @media(max-width:620px){.snapshots{grid-template-columns:1fr}.center{padding:12px}}
+.shelf{background:#fafbff;padding:14px 18px;margin:12px 0;border-color:#d9dff4}
+.shelf .scroll{max-height:215px}
+.caseRow{border-top:1px solid var(--line);margin-top:8px;padding-top:8px;font-size:13px;overflow-wrap:anywhere}
+.shelf button{min-height:32px;padding:6px 10px}

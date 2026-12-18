@@ -51,7 +51,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 </div>
 <small id="binding">Select a pod to bind its UID.</small>
 <div class="row" style="margin:12px 0"><button id="inspectPod">Inspect pod and events</button><button id="watchPod">Sample 12 times</button><small id="signalStatus" role="status"></small></div>
-<div id="recovery"></div>
+<div id="incidentShelf"></div><div id="recovery"></div>
 <section id="signals" hidden>
 <h2>Incident evidence</h2>
 <div id="diagnostics"></div><div id="signalsSummary" style="overflow-wrap:anywhere"></div>
@@ -267,7 +267,7 @@ async function request(path,body,asText=false){
   const response=await fetch(path,opts);
   if(response.status===401){
     stopWatch();
-    window.clearInvestigation?.();
+    window.clearInvestigation?.();window.clearShelf?.();
     resetInspection();
     clearRuns();
     browserToken="";
@@ -311,7 +311,7 @@ async function refresh(){
   }catch(e){$("status").textContent="Audit unavailable. "+e.message}
 }
 function clearSession(keepBaseline=false){
-  if(keepBaseline!==true)window.clearInvestigation?.();
+  if(keepBaseline!==true){window.clearInvestigation?.();window.clearShelf?.();}
   $("report").value="";$("alias").value="";
   inventory=[];records=[];$("fields").replaceChildren();$("claim").value="";$("filter").value="";
   reportOptions();mode(false);fields();stats(null);$("status").textContent="Audit not loaded.";$("discovery").textContent="Resources not loaded.";
@@ -329,6 +329,9 @@ async function runAction(id,fn){
     finally{controls.forEach(c=>c.disabled=false);busy=false}
 }
 let watchTimer=null, remaining=0;
+window.withArchive=fn=>runAction("archive",fn);
+window.archiveRequest=doc=>request("/v1/incidents",doc?JSON.stringify(doc):undefined);
+window.clearCurrentInspection=()=>{resetInspection();clearRuns();resetReport()};
 window.pauseMonitoring=()=>stopWatch();
 function stopWatch(){
   if(remaining && inspection)$("signalStatus").textContent+=" · Sampling stopped after "+(12-remaining)+" of 12 checks";
@@ -429,7 +432,7 @@ async function inspectPod(previous_logs){
       "Evidence SHA-256 "+data.results[0].evidence_input_sha256,
       data.audit?"Audit "+data.audit.id+" · "+data.audit.sha256:"Audit disabled"].join("\n");
     window.updateDiagnostics?.(data);
-    window.observeIncident?.(data);
+    await window.observeIncident?.(data);
     inspection=raw;
     $("signals").hidden=false;
     await refresh();
@@ -723,7 +726,7 @@ function downloadFile(content,filename,type){
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
 action("connect",async()=>{
-  clearSession(true);$("discovery").textContent="Discovering resources…";
+  clearSession(true);await window.loadArchive?.();$("discovery").textContent="Discovering resources…";
   try{
     const data=await request("/v1/resources");
     inventory=data.resources;fields();reportOptions();
