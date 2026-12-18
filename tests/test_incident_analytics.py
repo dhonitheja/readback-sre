@@ -81,3 +81,40 @@ class IncidentAnalytics(unittest.TestCase):
         self.assertEqual(severity(0,0),"Unknown")
         self.assertEqual(severity(1,2),"Degraded")
         self.assertEqual(severity(2,2),"Warning")
+
+    def test_changes_survive_reopen_and_keep_identities(self):
+        for t, count in [(0,1),(10,1),(15,5),(20,5),(25,5)]:
+            self.m.sample(scenario(True,count), t)
+        self.m = Observer(self.m.path,"a")
+        for t in (30,35,40):
+            self.m.sample(scenario(False),t)
+        record = read(self.m,key=1)
+        points = record["timeline"]
+        self.assertEqual([p["stamp"] for p in points],[0,15,20,30,40])
+        self.assertEqual(points[0]["counters"],{"pod-1/web":1})
+        self.assertEqual(points[1]["counters"],{"pod-1/web":5})
+        self.assertEqual(points[-1]["counters"],{"pod-2/web":0})
+        self.assertEqual(points[-1]["state"],"Healthy")
+        self.assertNotIn("command",str(points))
+
+    def test_history_before_upgrade(self):
+        self.cycle(self.start)
+        with sqlite3.connect(self.m.path) as db:
+            db.execute("DROP TRIGGER prune_monitor_changes")
+            db.execute("DROP TABLE monitor_changes")
+        db.close()
+        self.assertEqual(read(self.m,key=1)["timeline"],[])
+        self.m.sample(scenario(False),self.start+385)
+        self.assertEqual(read(self.m,key=1)["timeline"],[])
+
+    def test_retention_cascades(self):
+        for i in range(60):
+            self.m.sample(scenario(True,i),self.start+i)
+        record = read(self.m,key=1)
+        self.assertEqual(len(record["timeline"]),50)
+        self.assertEqual(record["timeline"][0]["ordinal"],11)
+        self.assertEqual(record["before"]["counters"],{"pod-1/web":0})
+        with sqlite3.connect(self.m.path) as db:
+            db.execute("DELETE FROM monitor_events")
+            self.assertEqual(db.execute("SELECT count(*) FROM monitor_changes").fetchone()[0],0)
+        db.close()

@@ -8,7 +8,7 @@ import time
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
-from incident_analytics import severity
+from incident_analytics import severity, setup_changes, record_change
 from incident_signals import observations, replicas
 from kubernetes_evidence import collect
 from resource_identity import identity
@@ -98,6 +98,7 @@ class Observer:
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_open_event
                 ON monitor_events(scope,uid) WHERE recovered IS NULL""")
             db.execute("CREATE INDEX IF NOT EXISTS monitor_dates ON monitor_events(scope,opened)")
+            setup_changes(db)
             delivery.setup(db)
             db.execute("BEGIN IMMEDIATE")
             active={r["uid"]:r for r in db.execute(
@@ -125,6 +126,7 @@ class Observer:
                     event = db.execute("""INSERT INTO monitor_events(scope,uid,name,reason,opened,baseline)
                                   VALUES (?,?,?,?,?,?)""",(self.scope,uid,row["name"],row["reason"],
                                                           stamp,json.dumps(row)))
+                    record_change(db,event.lastrowid,stamp,row)
                     delivery.queue(db, event.lastrowid, "Opened", row["name"])
                 elif uid in active and row["state"]=="Healthy" and stamp>active[uid]["opened"]:
                     if count>=3 and stamp-first>=10:
@@ -135,6 +137,8 @@ class Observer:
                     else:
                         row["state"]="Recovering"
                         row["reason"]=f"{count} stable samples"
+                if uid in active and stamp > active[uid]["opened"]:
+                    record_change(db,active[uid]["id"],stamp,row)
             events=[dict(r) for r in db.execute("""SELECT id,name,uid,opened,recovered,reason,
                 json_extract(baseline,'$.available') AS available, json_extract(baseline,'$.desired') AS desired
                 FROM monitor_events WHERE scope=? ORDER BY recovered IS NULL DESC,id DESC LIMIT 50""",(self.scope,))]

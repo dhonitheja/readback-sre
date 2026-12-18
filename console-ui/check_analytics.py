@@ -38,8 +38,8 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
     os.environ.pop("READBACK_WEBHOOKS_FILE",None)
     m = Observer(Path(tmp)/"test.db","demo")
     now = time.time()
-    for offset in (0,366,371,376):
-        m.sample(scenario(offset==0),now-376+offset)
+    for offset in (0,20,55,60,366,371,376):
+        m.sample(scenario(offset<366,count=1 if offset==0 else 5),now-376+offset)
     b = p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
     for width in (1440,1024,390):
         page = b.new_page(viewport=dict(width=width,height=950))
@@ -56,10 +56,13 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
         assert page.locator(".reviewLink").bounding_box()["x"] < width
         page.click(".reviewLink")
         expect(page.locator("dialog")).to_contain_text("Critical at detection")
+        expect(page.locator(".changeLog")).to_contain_text("web · 5 restarts")
+        expect(page.locator(".changeLog")).to_contain_text("web · 0 restarts")
         with page.expect_download() as event:
             page.locator("dialog .primary").click()
         report=event.value.path().read_text()
         assert "6m 16s" in report and "0 / 1 available" in report and "1 / 1 available" in report
+        assert "1 restart" in report and "1 restarts" not in report and "5 restarts" in report
         assert "unconfirmed" in report and "fixture" not in report
         page.keyboard.press("Escape")
         expect(page.locator("dialog")).to_have_count(0)

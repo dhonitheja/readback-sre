@@ -53,6 +53,42 @@ def snapshot(raw, event):
             ("state", "desired", "available", "generation", "pods", "counters")}
 
 
+def setup_changes(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS monitor_changes(
+        event INTEGER NOT NULL, ordinal INTEGER NOT NULL, stamp REAL NOT NULL,
+        reading TEXT NOT NULL, PRIMARY KEY(event,ordinal))""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS prune_monitor_changes
+        AFTER DELETE ON monitor_events BEGIN
+        DELETE FROM monitor_changes WHERE event=OLD.id;
+        END""")
+
+
+def record_change(db, event, stamp, row):
+    # Only compare counters within an identity. Drop transient deltas and streak labels.
+    point = {k: row[k] for k in ("uid","name","state","desired","available","generation","pods","counters")}
+    point["reason"] = "Stable readings pending" if row["state"] == "Recovering" else row["reason"]
+    raw = json.dumps(point, sort_keys=True, separators=(",",":"))
+    last = db.execute("""SELECT ordinal,stamp,reading FROM monitor_changes WHERE event=?
+                         ORDER BY ordinal DESC LIMIT 1""", (event,)).fetchone()
+    if last and (last[1] >= stamp or last[2] == raw):
+        return
+    ordinal = last[0]+1 if last else 1
+    db.execute("INSERT INTO monitor_changes VALUES (?,?,?,?)", (event,ordinal,stamp,raw))
+    if ordinal > 50:
+        db.execute("DELETE FROM monitor_changes WHERE event=? AND ordinal<=?", (event,ordinal-50))
+
+
+def timeline(db, event):
+    points = []
+    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='monitor_changes'").fetchone()
+    if exists:
+        for ordinal, stamp, raw in db.execute("""SELECT ordinal,stamp,reading FROM monitor_changes
+                WHERE event=? ORDER BY ordinal""",(event["id"],)):
+            item = snapshot(raw,event)
+            points.append(dict(**item,stamp=stamp,ordinal=ordinal,reason=json.loads(raw)["reason"]))
+    return points
+
+
 def detail(db, scope, key):
     row = db.execute("""SELECT id,uid,name,reason,opened,recovered,baseline,final
                         FROM monitor_events WHERE scope=? AND id=?""", (scope,key)).fetchone()
@@ -65,7 +101,7 @@ def detail(db, scope, key):
     if (after is None) != (event["recovered"] is None):
         raise ValueError("Incomplete recovery record")
     level = severity(before["available"], before["desired"])
-    return dict(**event, severity=level, before=before, after=after,
+    return dict(**event, timeline=timeline(db,event), severity=level, before=before, after=after,
                 guidance=guidance(event["reason"], level))
 
 

@@ -10,6 +10,8 @@ Mean recovery time (MTTR) averages first detection through confirmed recovery fo
 
 In **Incident history**, use **Review** to compare the stored detection and recovery snapshots. The history filter operates independently of the analytics period. Severity describes replica availability at detection. Critical means zero available with a positive target, Degraded means a partial shortfall, Warning means the target was met despite a trigger, and Unknown means the counts were inconclusive. These labels do not measure customer impact.
 
+**Observed changes** shows up to 50 recent changes per incident, including timestamps, generation, availability and restart counters by pod UID and container. Unchanged readings are grouped. The original detection and recovery snapshots remain available separately. Older records have no backfilled readings. A replacement pod has its own counter. Changes are saved locally with the monitor event, included in its text export and removed when the parent event is pruned.
+
 Download a text summary while the incident is open or a postmortem after recovery. It includes workload identifiers, replica counts, restart counters by pod UID and container, and deterministic follow-up suggestions. Review identifiers before sharing. No provider request is made. A manual fix or root cause cannot be inferred from these snapshots.
 
 All read roles can use `GET /v1/monitor/analytics?days=7`, `?days=30` or `?id=1` for a single retained incident. The monitor must be enabled. Run `python console-ui/check_analytics.py` with Playwright and Chromium installed to exercise the console against a synthetic recovery.

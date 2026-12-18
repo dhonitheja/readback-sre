@@ -35,7 +35,7 @@ function Monitor({view}){
       <td data-label="Duration">{e.recovered!=null||live?duration((e.recovered??view.captured)-e.opened):'—'}</td>
       <td data-label="State" className={e.recovered!=null?'VERIFIED':'CONTRADICTED'}>{e.recovered!=null?'Recovered':'Open'}</td>
       <td data-label="Details"><button className="reviewLink" aria-label={'Review '+e.name+' incident '+e.id} onClick={()=>select(e.id)}>Review →</button></td></tr>)}</tbody></table>:<p>No matching incidents.</p>}</div>
-    {selected!=null&&<Review id={selected} revision={view.incidents.find(e=>e.id===selected)?.recovered} close={()=>select(null)}/>}
+    {selected!=null&&<Review id={selected} revision={view.incidents.find(e=>e.id===selected)?.recovered??view.captured} close={()=>select(null)}/>}
     <small>Recovery requires three stable samples spanning ten seconds. Missing workloads stay unresolved. These records are separate from pinned investigations.</small>
   </section>
 }

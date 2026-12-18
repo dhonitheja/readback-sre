@@ -56,7 +56,29 @@ export function Metrics({view}){
 
 const capacity=s=>(s.available??'—')+' / '+(s.desired??'—')+' available'
 function counters(s){
-  return Object.entries(s.counters||{}).map(([key,count])=>key+' · '+(count??'unknown')+' restarts')
+  return Object.entries(s.counters||{}).map(([key,count])=>key+' · '+(count??'unknown')+(count===1?' restart':' restarts'))
+}
+function historyNote(e){
+  const first=e.timeline?.[0]
+  if(!first)return 'Only stored snapshots are available. Intermediate restart counts were not recorded.'
+  const prefix=first.ordinal>1?'Showing the latest 50 changes. ':first.stamp>e.opened?'Change recording began after detection. ':''
+  return prefix+'Repeated readings are grouped. Restart counts belong to each pod UID and container. Samples may miss changes.'
+}
+function Changes({event}){
+  return <div className="changeLog">
+    <h3>Observed changes</h3>
+    <small>{historyNote(event)}</small>
+    {!!event.timeline?.length&&<ol>{event.timeline.map(s=><li key={s.ordinal} className={'point'+s.state}>
+      <time>{utc(s.stamp)}</time>
+      <b>{s.state} · {capacity(s)}</b>
+      {s.reason!==s.state&&<span>{s.reason}</span>}
+      {Object.keys(s.counters).length===1&&<span>{counters(s)[0].split('/').pop()}</span>}
+      <details><summary>Generation {s.generation??'—'} · {s.pods.length} {s.pods.length===1?'pod':'pods'} · Pod details</summary>
+        <div>{s.pods.join(', ')}</div>
+        {counters(s).map(text=><small key={text}>{text}</small>)}
+      </details>
+    </li>)}</ol>}
+  </div>
 }
 function exportReport(e){
   const lines=['Readback SRE · Incident #'+e.id,e.name+' · Deployment UID '+e.uid,
@@ -66,6 +88,12 @@ function exportReport(e){
   for(const s of [e.before,e.after].filter(Boolean)){
     lines.push('',s.state+' · '+capacity(s),'Generation '+(s.generation??'unknown'),
       'Pods · '+(s.pods.join(', ')||'none observed'),...counters(s))
+  }
+  lines.push('','Observed changes',historyNote(e))
+  for(const step of e.timeline||[]){
+    lines.push('',utc(step.stamp)+' · '+step.state+' · '+capacity(step),
+      'Generation '+(step.generation??'unknown')+' · '+step.reason,
+      'Pods · '+(step.pods.join(', ')||'none observed'),...counters(step))
   }
   lines.push('','Suggested follow-up',e.guidance,'',scope,'Exported · '+utc(Date.now()/1000))
   const url=URL.createObjectURL(new Blob([lines.join('\n')+'\n'],{type:'text/plain;charset=utf-8'}))
@@ -99,6 +127,7 @@ export function Review({id,revision,close}){
       <p><b>Trigger</b> · {e.reason}</p>
       <div className="reviewPair"><Snapshot title="First detected" s={e.before} stamp={e.opened}/>
         <Snapshot title="Recovery" s={e.after} stamp={e.recovered}/></div>
+      <Changes event={e}/>
       <div className="reviewAdvice"><b>Suggested follow-up</b><div>{e.guidance}</div></div>
       <p>{scope}</p>
       <button className="primary" onClick={()=>exportReport(e)}>Download {e.after?'postmortem':'incident summary'}</button>

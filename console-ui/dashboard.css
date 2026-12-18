@@ -153,3 +153,14 @@ textarea{font-family:Consolas,monospace}
  .observer td:last-child{margin-top:5px;border-top:1px solid var(--line)}
  .observer .reviewLink{padding:0}
 }
+.changeLog{margin-top:20px}
+.changeLog h3{margin-bottom:4px}
+.changeLog ol{list-style:none;margin:16px 0 8px;padding:0 0 0 9px}
+.changeLog li{position:relative;border-left:2px solid #dde2f1;padding:0 0 16px 18px}
+.changeLog li:last-child{padding-bottom:0;border-color:transparent}
+.changeLog li::before{content:"";position:absolute;left:-6px;top:4px;background:#6650d9;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 3px #eff1fa}
+.changeLog .pointHealthy::before{background:#18996e}
+.changeLog .pointFailing::before{background:#d54260}
+.changeLog time,.changeLog small{display:block;font-size:12px;color:var(--sub)}
+.changeLog b,.changeLog span{display:block}
+.changeLog details{margin:4px 0 0;font-size:13px}
