@@ -15,14 +15,16 @@ def _post(payload, path):
     token=os.environ.get("READBACK_API_TOKEN")
     if not token:
         raise RuntimeError("Verification API token not configured")
-    conn=http.client.HTTPConnection("127.0.0.1",8767,timeout=65)
+    report_request = path == "/v1/verify/live/report"
+    limit = 500000 if report_request else 65536
+    conn=http.client.HTTPConnection("127.0.0.1",8767,timeout=135 if report_request else 65)
     try:
         conn.request("POST",path,
                      body=json.dumps(payload,allow_nan=False),
                      headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
         response=conn.getresponse()
-        raw=response.read(65537)
-        if response.status!=200 or len(raw)>65536:
+        raw=response.read(limit+1)
+        if response.status!=200 or len(raw)>limit:
             raise RuntimeError("Verification API unavailable or rejected claim")
         return json.loads(raw)
     except (OSError,http.client.HTTPException,ValueError):
@@ -55,10 +57,12 @@ def verify_log_claim(namespace: str, pod: str, uid: str, container: str, indicat
     """Verify lexical indicator presence in bounded current-container logs; absence is inconclusive."""
     return _request({"namespace":namespace,"pod":pod,"uid":uid,"container":container,"indicator":indicator,"since_seconds":since_seconds},"/v1/verify/live/logs")
 
-def verify_incident_report(namespace: str, name: str, uid: str, report: str, alias: str = "") -> dict:
-    """Check current phase and restart assertions for one UID. Alias binds a phrase like 'API pod'."""
+def verify_incident_report(namespace: str, name: str, uid: str, report: str, alias: str = "", resources: list[dict[str, str]] | None = None) -> dict:
+    """Verify pod state, ownership, samples and logs. Supply extra identities with namespace, kind, name and uid."""
     payload = {"resource": {"kind": "Pod", "namespace": namespace, "name": name, "uid": uid},
                "report": report, "alias": alias}
+    if resources is not None:
+        payload["resources"] = resources
     result = _post(payload, "/v1/verify/live/report")
     # Do not relay arbitrary report instructions in the tool response.
     for row in result["results"]:

@@ -21,7 +21,29 @@ def retrieve_live():
     finally:
         _lock.release()
 
-def verify_live_named(claims, *, include_observed=False):
+def _container_state(items, refs):
+    """Only return declared regular containers on unique, UID-matched pods."""
+    state = {}
+    for ref in refs:
+        matches = [obj for obj in items if obj["kind"] == "Pod" and
+                   obj["metadata"]["namespace"] == ref["namespace"] and
+                   obj["metadata"]["name"] == ref["name"]]
+        if len(matches) != 1 or matches[0]["metadata"].get("uid") != ref["uid"]:
+            continue
+        pod = matches[0]
+        declared = [c.get("name") for c in pod.get("spec", {}).get("containers", [])]
+        statuses = pod.get("status", {}).get("containerStatuses", [])
+        counts = {}
+        for name in declared:
+            if not name or declared.count(name) != 1:
+                continue
+            found = [s.get("restartCount") for s in statuses if s.get("name") == name]
+            counts[name] = found[0] if len(found) == 1 and type(found[0]) is int and found[0] >= 0 else None
+        state[ref["name"]] = counts
+    return state
+
+
+def verify_live_named(claims, *, include_observed=False, container_refs=None):
     from resource_identity import validate_named, verify_named
     keys=("KUBECTL","CONTEXT","NAMESPACE","KUBECONFIG")
     values=[os.environ.get("READBACK_LIVE_"+key) for key in keys]
@@ -38,7 +60,8 @@ def verify_live_named(claims, *, include_observed=False):
         digest,results=verify_named(items,claims,values[2],include_observed=include_observed)
         if not 0<=time.time()-started<=60:
             raise RuntimeError("Live capture expired")
-        return {"scope":"structured Kubernetes capture; resource lists not atomic; restart counts cover regular containers only","capture":{"started_unix":started,"finished_unix":finished},"projection_sha256":digest,"results":results}
+        extra = {} if container_refs is None else {"container_state": _container_state(items, container_refs)}
+        return {**extra,"scope":"structured Kubernetes capture; resource lists not atomic; restart counts cover regular containers only","capture":{"started_unix":started,"finished_unix":finished},"projection_sha256":digest,"results":results}
     finally:
         _lock.release()
 

@@ -16,11 +16,11 @@ To keep an existing journal, add `-AuditPath "D:\Ideas\Readback-SRE-Audit\verifi
 kubectl --context kind-readback-sre -n readback-test port-forward svc/readback-prometheus 9090:9090 --address 127.0.0.1
 ```
 
-Open [the console](http://127.0.0.1:8767/console), paste the token, clear your clipboard and select **Load resources**. Choose a pod, verify its expected phase, then try a conflicting phase and inspect the two receipts. Refresh resources after a rollout. Prometheus requires an original sample timestamp in Unix seconds. Its label match does not bind a Kubernetes UID. Log checks cover only a bounded excerpt.
+Open [the console](http://127.0.0.1:8767/console), paste the token, clear your clipboard and select **Load resources**. Choose a pod, verify its expected phase, then try a conflicting phase and inspect the two receipts. Refresh resources after a rollout. The standalone metric form requires an original sample timestamp in Unix seconds. Its label match does not bind a Kubernetes UID. Log checks cover only a bounded excerpt.
 
 ## Verify an incident report
 
-In the console, load resources, select **Report subject**, and paste text into **Verify an incident report**. Choose **Use example** for a local demo. An optional alias such as `API` explicitly maps “the API pod” to that selection. Readback never guesses a pod by substring. Check the displayed UID before submitting. The download contains the corrected findings, scope, capture time when available, and audit receipt when configured.
+In the console, load resources, select **Primary pod**, and paste text into **Verify an incident report**. Choose **Use example** for a local demo. An optional alias such as `API` explicitly maps “the API pod” to that selection. Readback never guesses a pod by substring. Check the displayed UID before submitting. The download contains the corrected findings, scope, capture time when available, and audit receipt when configured.
 
 The authenticated endpoint `POST /v1/verify/live/report` accepts this JSON shape. Replace the example name and UID with a pod returned by `GET /v1/resources`.
 
@@ -32,9 +32,26 @@ The authenticated endpoint `POST /v1/verify/live/report` accepts this JSON shape
 }
 ```
 
-The matching MCP tool is `verify_incident_report(namespace, name, uid, report, alias="")`. It omits the original clause text from its response. The API returns that text for local review. The audit journal stores a request digest, verdicts and evidence references, without the report body. Raw text is processed locally by Readback. External MCP clients may already have access to the report you submit to them.
+The matching MCP tool is `verify_incident_report(namespace, name, uid, report, alias="", resources=None)`. It omits the original clause text from its response. The API returns that text for local review. The audit journal stores a request digest, verdicts and evidence references, without the report body. Raw text is processed locally by Readback. External MCP clients may already have access to the report you submit to them.
 
-This parser handles one pod per request, up to 12,000 characters and 50 clauses. Use direct current assertions like “The pod is Pending” and “The pod has 2 restarts”. For compound sentences, a following predicate can share the subject. Repeat the subject in new sentences. Use plain text, without thousands separators. It is a limited grammar and may split complex prose incorrectly. Review all extracted statements before relying on the corrected text. Only phase and total regular-container restarts are compared, using a single fresh capture. No capture is needed for unsupported-only reports. Unsupported wording and causal statements get `NOT_VERIFIABLE`. An unresolved UID or missing observation gets `INSUFFICIENT_TELEMETRY`. Claim numbers displayed in the report start at 1, while API indices start at 0.
+A report can use up to 50 clauses, 12,000 characters and 50 resource identities in the configured namespace. The primary pod is required. For other pods, ReplicaSets and Deployments, pass an optional `resources` array of additional identity objects with the same four fields. The console supplies these from discovery for names mentioned in your text. Use exact names. Refresh after rollouts. The parser recognizes a limited grammar, so review extracted statements before relying on the corrected report.
+
+Open **Add a statement from discovered resources** to build a test with your own resource names. Append each statement, then verify the whole report. These examples illustrate the supported forms.
+
+```text
+The pod is running, restarted five times.
+Pod worker-456 is Pending.
+Pod demo-api-123 is controlled by ReplicaSet demo-api-rs.
+ReplicaSet demo-api-rs is controlled by Deployment demo-api.
+Pod demo-api-123 container nginx metric kube_pod_container_status_restarts_total is 0 count latest.
+Pod demo-api-123 container nginx metric container_memory_working_set_bytes was 2048 bytes at 1797547502.556.
+Pod worker-456 container web logs contain timeout in the last 300 seconds.
+The database caused the outage.
+```
+
+Readback takes one fresh Kubernetes snapshot. It checks up to six distinct log or metric requests separately, reusing identical reads. Resources and containers must resolve in the snapshot. No client-supplied PromQL or log regex is accepted. The report verifier requires UID-labelled series, including for historical samples. The demo exporter provides restart counts. Memory and CPU need a compatible exporter. A latest sample older than 60 seconds is inconclusive. Historical timestamps must match exactly.
+
+For recent restart metrics within 60 seconds of the Kubernetes capture, Readback compares the matching regular container count. Disagreement marks that latest metric and any pod restart total for review. Capture times differ and counters can change. Historical points are never used to contradict a current total. Logs establish lexical presence only. An unavailable log or metric source leaves other findings intact. Unresolved evidence yields `INSUFFICIENT_TELEMETRY`. Unsupported statements, including causal claims, get `NOT_VERIFIABLE`. Claim numbers in the report start at 1. API indices start at 0.
 
 ## MCP client setup
 

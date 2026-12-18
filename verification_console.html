@@ -39,12 +39,22 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <div id="stats"></div>
 <section id="incident">
 <h2>Verify an incident report</h2>
-<p>Paste a report about one pod. Readback checks current phase and regular-container restarts locally. Other statements stay visible for review.</p>
+<p>Check pod state, direct controllers, Prometheus samples and log indicators. Choose a primary pod, then paste a report or add statements below. Up to six distinct metric and log reads per report.</p>
 <div class="row">
-<label>Report subject<select id="subject"><option value="">Load resources first</option></select></label>
+<label>Primary pod<select id="subject"><option value="">Load resources first</option></select></label>
 <label>Optional alias, e.g. API for “the API pod”<input id="alias" maxlength="63" autocomplete="off"></label>
 </div>
 <small id="binding">Select a pod to bind its UID.</small>
+<details id="assist"><summary>Add a statement from discovered resources</summary>
+<p>Use exact names for other pods. “The pod” and the optional alias refer to the primary pod. Each named resource is pinned to its discovered UID.</p>
+<div class="row"><label>Source<select id="kindAdd">
+<option value="phase">Pod phase</option><option value="count">Pod restarts</option><option value="owner">Direct controller</option>
+<option value="metrics">Prometheus sample</option><option value="logs">Container log indicator</option>
+</select></label><label>Resource<select id="refAdd"></select></label></div>
+<div id="extraFields"></div>
+<button id="appendClaim">Append statement</button>
+<small id="builderStatus" role="status"></small>
+</details>
 <label>Incident report<textarea id="report" style="min-height:110px" maxlength="12000" spellcheck="false" autocomplete="off" placeholder="The pod is running, restarted five times, and the database caused the outage."></textarea></label>
 <div class="row"><button class="primary" id="checkReport">Verify report</button><button id="example">Use example</button><button id="erase">Clear report</button></div>
 <p role="status" id="reportStatus"></p>
@@ -89,8 +99,8 @@ function add(parent,tag,text,cls=""){
   parent.append(node);
   return node;
 }
-function field(id,label,options,initial=""){
-  const wrap=add($("fields"),"label",label);
+function field(id,label,options,initial="",target="fields"){
+  const wrap=add($(target),"label",label);
   const el=add(wrap,options?"select":"input","");
   el.id=id;
   if(options){
@@ -183,7 +193,7 @@ function mode(on){
 async function request(path,body){
   const token=$("token").value.trim();
   if(!token) throw Error("Enter the local bearer token.");
-  const opts={headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(70000)};
+  const opts={headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(path.endsWith("/report")?135000:70000)};
   if(body){opts.method="POST";opts.headers["Content-Type"]="application/json";opts.body=body}
   const response=await fetch(path,opts);
   if(!response.ok) throw Error(response.status===401?"Token rejected.":(await response.json()).detail||"Request failed.");
@@ -240,7 +250,71 @@ function resetReport(){
   $("claims").replaceChildren();
   for(const id of ["reportStatus","corrected","reportReceipt"]) $(id).textContent="";
 }
+function buildFields(reload=true){
+  const kind=$("kindAdd").value,select=$("refAdd");
+  $("builderStatus").textContent="";
+  const options=k=>inventory.flatMap(({resource:r},i)=>k.includes(r.kind)?[[i,r.kind+" / "+r.name]]:[]);
+  if(reload){
+    const old=select.value;
+    select.replaceChildren();
+    for(const [i,title] of options(kind==="owner"?["Pod","ReplicaSet"]:["Pod"]))select.add(new Option(title,i));
+    const target=old||$("subject").value;
+    if([...select.options].some(o=>o.value===target))select.value=target;
+  }
+  const item=selected("refAdd");
+  $("extraFields").replaceChildren();
+  if(!item)return;
+  const input=(...args)=>field(...args,"extraFields");
+  if(kind==="owner")input("parentAdd","Expected controller",options([item.resource.kind==="Pod"?"ReplicaSet":"Deployment"]),"");
+  if(kind==="phase")input("phaseAdd","Expected phase",choices(["Running","Pending","Succeeded","Failed","Unknown"]),"");
+  if(kind==="count")input("countAdd","Expected total restarts",null,0);
+  if(["metrics","logs"].includes(kind))input("containerAdd","Regular container",choices(item.containers),"");
+  if(kind==="metrics"){
+    input("metricAdd","Metric",Object.entries(units).map(([m,u])=>[m,m+" ("+u+")"]),"");
+    input("sampleAdd","Original sample time in Unix seconds (blank for latest within 60 seconds)",null,"");
+    input("expectedAdd","Expected value",null,0);
+  }
+  if(kind==="logs"){
+    input("indicatorAdd","Expected literal",choices(["error","timeout","oom","connection_refused"]),"");
+    input("secondsAdd","Lookback in seconds",null,300);
+  }
+}
+$("kindAdd").onchange=()=>buildFields();
+$("refAdd").onchange=()=>buildFields(false);
+$("appendClaim").onclick=()=>{
+  const item=selected("refAdd"), kind=$("kindAdd").value;
+  try{
+    if(!item||!selected("subject"))throw Error("Select the primary pod and a resource.");
+    let text=item.resource.kind+" "+item.resource.name;
+    if(kind==="phase")text+=" is "+$("phaseAdd").value;
+    if(kind==="count")text+=" has "+number("countAdd",0,999999,true)+" restarts";
+    if(kind==="owner"){
+      const parent=selected("parentAdd")?.resource;
+      if(!parent)throw Error("Select a controller.");
+      text+=" is controlled by "+parent.kind+" "+parent.name;
+    }
+    if(kind==="metrics"||kind==="logs"){
+      if(!$("containerAdd").value)throw Error("Select a container.");
+      text+=" container "+$("containerAdd").value;
+      if(kind==="logs")text+=" logs contain "+$("indicatorAdd").value+" in the last "+number("secondsAdd",1,3600,true)+" seconds";
+      else{
+        const m=$("metricAdd").value;
+        const n=number("expectedAdd",0,999999999999999,units[m]==="count");
+        const value=$("expectedAdd").value;
+        if(!/^\d{1,15}(?:\.\d{1,15})?$/.test(value))throw Error("Use plain decimal notation.");
+        text+=" metric "+m+" is "+value+" "+units[m];
+        const t=$("sampleAdd");
+        if(t.validity.badInput || (t.value && !/^\d{1,11}(?:\.\d{1,6})?$/.test(t.value)))throw Error("Use Unix seconds with up to six decimal places.");
+        text+=t.value?" at "+number("sampleAdd",1,Date.now()/1000):" latest";
+      }
+    }
+    const updated=[$("report").value.trim(),text+"."].filter(Boolean).join("\n");
+    if(updated.length>12000)throw Error("Report is too long.");
+    $("report").value=updated;resetReport();$("builderStatus").textContent=" Statement added.";
+  }catch(e){$("builderStatus").textContent=e.message}
+};
 function reportTarget(){
+  $("refAdd").value="";buildFields();
   resetReport();
   const pod=selected("subject")?.resource;
   $("binding").textContent=pod?"UID "+pod.uid+" · “The pod” and any alias above refer to this instance.":"Select a pod to bind its UID.";
@@ -269,7 +343,10 @@ action("checkReport",async()=>{
   if(!resource||!report){status.textContent="Select a pod and enter a report.";return}
   status.textContent="Checking report…";
   try{
-    const data=await request("/v1/verify/live/report",JSON.stringify({resource,report,alias}));
+    const names=new Set(report.toLowerCase().match(/[a-z0-9-]+(?:\.[a-z0-9-]+)*/g)||[]);
+    const resources=inventory.map(i=>i.resource).filter(r=>r!==resource&&names.has(r.name));
+    if(resources.length>49)throw Error("Use at most 50 resources per report.");
+    const data=await request("/v1/verify/live/report",JSON.stringify({resource,resources,report,alias}));
     const lines=[data.corrected_report,"",data.scope];
     if(data.capture) lines.push("Capture time (UTC) "+new Date(data.capture.started_unix*1000).toISOString());
     if(data.audit) lines.push("Audit ID "+data.audit.id,"Audit SHA-256 "+data.audit.sha256);
@@ -281,8 +358,14 @@ action("checkReport",async()=>{
       const tr=add($("claims"),"tr","");
       add(tr,"td",r.claim_index+1);add(tr,"td",r.text);add(tr,"td",r.verdict,r.verdict);
       const reason={cause_not_established:"No causal evidence",outside_supported_language:"Outside supported wording",
-                    identity_unresolved:"Pod identity unresolved"}[r.reason];
-      add(tr,"td",r.observed!==undefined?"Observed "+r.observed:reason||"Missing or incomplete observation");
+                    identity_unresolved:"Resource UID unresolved",parent_not_bound:"Controller absent from selection",
+        container_unresolved:"Regular container missing",metrics_disabled:"Enable Prometheus on the launcher",
+        missing_uid_series:"No UID-matched series",stale_sample:"Sample over 60 seconds old",
+        metrics_unavailable:"Prometheus unavailable",logs_unavailable:"Container logs unavailable",
+        inconclusive_excerpt:"No conclusive match in bounded logs",
+        source_disagreement:"Kubernetes and Prometheus counts differ. Review capture times."}[r.reason]||r.reason?.replaceAll("_"," ");
+      const detail=reason||(r.observed!==undefined?"Observed "+r.observed:"Missing or incomplete observation");
+      add(tr,"td",(r.source?r.source+" · ":"")+detail+(r.sample_unix?" · "+r.sample_unix:""));
     }
     status.textContent=Object.entries(counts).map(([v,n])=>n+" "+v.toLowerCase().replaceAll("_"," ")).join(" · ");
     $("reportReceipt").textContent=JSON.stringify({...data,results:data.results.map(({text,...row})=>row)},null,2);

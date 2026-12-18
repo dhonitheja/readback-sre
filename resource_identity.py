@@ -91,4 +91,9 @@ def verify_named(items,claims,namespace,*,include_observed=False):
             values = {o["value"] for o in observations if o["entity"] == entity and o["predicate"] == c["predicate"]}
             if len(values) == 1:
                 results[-1]["observed"] = values.pop()
+        if include_observed and c["source"] == "ownership" and result["deterministic"] in ("VERIFIED", "CONTRADICTED"):
+            parents = {r["parent"] for r in ownership["owner_references"] if r["child"] == alias}
+            if len(parents) == 1:
+                _, kind, name, _ = mapping[next(iter(parents))]
+                results[-1]["observed"] = f"{kind} {name}"
     return digest,results

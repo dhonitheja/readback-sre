@@ -1,5 +1,10 @@
 """Bounded, local report parsing. Only full, positive assertions become claims."""
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from kubernetes_logs import verify_log_claim, PATTERNS
+from prometheus_evidence import report_sample, METRICS
+from verification_audit import digest
 
 from resource_identity import identity
 from live_evidence import verify_live_named
@@ -8,9 +13,11 @@ PHASES = {x.lower(): x for x in ("Running", "Pending", "Succeeded", "Failed", "U
 NUMBERS = dict(zip("zero one two three four five six seven eight nine ten".split(), range(11)))
 COUNT = r"(0|[1-9][0-9]{0,5}|" + "|".join(NUMBERS) + r")"
 CAUSE = re.compile(r"\b(?:cause[ds]?|caused by|because|due to|root cause|triggered|led to)\b", re.I)
-SCOPE = ("Current Kubernetes pod phase and total regular-container restarts. "
-         "One capture per report. Running does not establish readiness. "
-         "Historical state and root cause are not established.")
+SCOPE = ("One Kubernetes snapshot plus separate, non-atomic source reads. "
+         "Regular containers only. Latest metrics must be UID-matched and at most 60 seconds old. "
+         "Log matches show literal presence only. Running does not establish readiness or cause.")
+MISSING = "INSUFFICIENT_TELEMETRY"
+RESTARTS = "kube_pod_container_status_restarts_total"
 
 
 def assertion(text):
@@ -29,17 +36,75 @@ def assertion(text):
     return None
 
 
-def extract(report, resource, alias):
+
+
+def bindings(doc):
+    if not isinstance(doc, dict) or not {"report", "resource"} <= set(doc) <= {"report", "resource", "resources", "alias"}:
+        raise ValueError("Invalid report fields")
+    primary = identity(doc["resource"])
+    extras = doc.get("resources", [])
+    if primary["kind"] != "Pod" or not isinstance(extras, list) or len(extras) > 49:
+        raise ValueError("Invalid report selection")
+    refs = {}
+    for item in [primary, *extras]:
+        ref = identity(item)
+        key = (ref["kind"], ref["name"])
+        if "uid" not in ref or ref["namespace"] != primary["namespace"] or key in refs:
+            raise ValueError("Expected unique UID-bound identities in one namespace")
+        refs[key] = ref
+    alias = doc.get("alias", "")
+    if not isinstance(alias, str) or not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9-]{0,62})?", alias):
+        raise ValueError("Invalid alias")
+    subjects = dict.fromkeys(("pod", "the pod", "this pod", "the selected pod"), primary)
+    for (kind, name), ref in refs.items():
+        labels = ["replicaset "+name] if kind == "ReplicaSet" else []
+        if kind == "Pod":
+            labels = [name, "pod "+name, name+" pod", "the "+name+" pod"]
+        for label in labels:
+            subjects[label] = ref
+    if alias:
+        for label in (alias.lower()+" pod", "the "+alias.lower()+" pod"):
+            if subjects.get(label, primary) != primary:
+                raise ValueError("Ambiguous alias")
+            subjects[label] = primary
+    return refs, subjects
+
+
+def parse_predicate(text, ref, refs):
+    parent_kind = "ReplicaSet" if ref["kind"] == "Pod" else "Deployment"
+    owner = re.fullmatch(r"(?:is )?(?:owned|controlled) by (replicaset|deployment) ([a-z0-9.-]+)", text)
+    if owner and owner[1] == parent_kind.lower():
+        parent = refs.get((parent_kind, owner[2]))
+        if not parent:
+            return dict(source="ownership", verdict=MISSING, reason="parent_not_bound")
+        return dict(source="ownership", predicate="controller_parent", expected=parent)
+    if ref["kind"] != "Pod":
+        return None
+    parsed = assertion(text)
+    if parsed:
+        return dict(source="kubernetes", predicate=parsed[0], expected=parsed[1])
+    container = re.fullmatch(r"container ([a-z0-9][a-z0-9-]{0,62}) (.+)", text)
+    if not container:
+        return None
+    name, tail = container.groups()
+    log = re.fullmatch(r"logs? (?:contain|contains|show|shows) (error|timeout|oom|connection refused|connection_refused) in (?:the )?last ([1-9][0-9]{0,3}) (seconds?|minutes?)", tail)
+    if log:
+        window = int(log[2]) * (60 if log[3].startswith("minute") else 1)
+        indicator = log[1].replace(" ", "_")
+        if window <= 3600 and indicator in PATTERNS:
+            return dict(source="logs", predicate=indicator, container=name, since_seconds=window)
+    metric = re.fullmatch(r"(?:prometheus |metric )?([a-z_]+) (?:is|was|=) ([0-9]{1,15}(?:\.[0-9]{1,15})?) (count|seconds|bytes) (latest|at [0-9]{1,11}(?:\.[0-9]{1,6})?)", tail)
+    if metric and METRICS.get(metric[1]) == metric[3]:
+        stamp = None if metric[4] == "latest" else float(metric[4][3:])
+        return dict(source="metrics", predicate=metric[1], container=name,
+                    expected=float(metric[2]), unit=metric[3], timestamp=stamp)
+    return None
+
+
+def extract(report, refs, subjects):
     if not isinstance(report, str) or not 1 <= len(report) <= 12000:
         raise ValueError("Report length")
     report.encode("utf-8")
-    if not isinstance(alias, str) or not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9-]{0,62})?", alias):
-        raise ValueError("Invalid alias")
-    name = resource["name"]
-    subjects = {"pod", "the pod", "this pod", "the selected pod", name,
-                "pod " + name, name + " pod", "the " + name + " pod"}
-    if alias:
-        subjects.update({alias.lower() + " pod", "the " + alias.lower() + " pod"})
     prefixes = sorted(subjects, key=len, reverse=True)
     rows = []
     for sentence in re.split(r"(?<=\.)\s+|[;\r\n]+", report):
@@ -49,7 +114,7 @@ def extract(report, resource, alias):
         # Never promote fragments from a question, conditional or quoted block.
         guarded = bool(re.search(r"[?\u201c\u201d\u0022]|\b(?:if|unless|assuming|either|or|yesterday|previously|earlier|formerly|ago|historically|reportedly|hypothetically|maybe|possibly)\b", sentence, re.I))
         clauses = [sentence] if guarded else re.split(r",\s+(?:and\s+)?|\s+and\s+", sentence, flags=re.I)
-        active = False
+        active = None
         for fragment in clauses:
             original = fragment.strip()
             if not original:
@@ -61,15 +126,16 @@ def extract(report, resource, alias):
             text = re.sub(r"`([a-z0-9.-]+)`", r"\1", text)
             subject = next((s for s in prefixes if text.startswith((s+" ", s+": "))), None)
             if subject:
+                active = subjects[subject]
                 text = text[len(subject):].removeprefix(":").strip()
             elif active:
                 text = text.removeprefix("it ")
-            parsed = assertion(text) if not guarded and (active or subject) else None
-            active = parsed is not None
+            parsed = parse_predicate(text, active, refs) if not guarded and active else None
             row = {"claim_index": len(rows), "text": original}
             if parsed:
-                row.update(predicate=parsed[0], expected=parsed[1])
+                row.update(resource=active, **parsed)
             else:
+                active = None
                 reason = "cause_not_established" if CAUSE.search(original) else "outside_supported_language"
                 row.update(verdict="NOT_VERIFIABLE", reason=reason)
             rows.append(row)
@@ -78,35 +144,125 @@ def extract(report, resource, alias):
     return rows
 
 
-def verify_report(doc):
-    if not isinstance(doc, dict) or set(doc) not in ({"report", "resource"}, {"report", "resource", "alias"}):
-        raise ValueError("Invalid report fields")
-    resource = identity(doc["resource"])
-    if resource["kind"] != "Pod" or "uid" not in resource:
-        raise ValueError("A pod UID is required")
-    rows = extract(doc["report"], resource, doc.get("alias", ""))
-    supported = [row for row in rows if "predicate" in row]
-    result = {"scope": SCOPE, "resource": resource, "results": rows}
-    if supported:
-        claims = [dict(source="kubernetes", resource=resource, predicate=row["predicate"],
-                       expected=row["expected"]) for row in supported]
-        evidence = verify_live_named(claims, include_observed=True)
-        result.update(capture=evidence["capture"], projection_sha256=evidence["projection_sha256"])
-        for row, checked in zip(supported, evidence["results"], strict=True):
-            row.update({k: v for k, v in checked.items() if k != "claim_index"})
+def read_external(row):
+    ref = row["resource"]
+    started = time.time()
+    try:
+        if row["source"] == "metrics":
+            data = report_sample(ref, row["container"], row["predicate"], row["timestamp"])
+            return {**data, "capture": {"started_unix": started, "finished_unix": time.time()}}
+        claim = dict(namespace=ref["namespace"], pod=ref["name"], uid=ref["uid"],
+                     container=row["container"], indicator=row["predicate"], since_seconds=row["since_seconds"])
+        evidence = verify_log_claim(claim)
+        check = evidence["results"][0]
+        data = {"capture": evidence["capture"], "evidence_input_sha256": check["evidence_input_sha256"]}
+        if check["verdict"] == "VERIFIED":
+            data["observed"] = "literal "+row["predicate"]
+        else:
+            data["reason"] = "inconclusive_excerpt"
+        return data
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return {"reason": row["source"]+"_unavailable"}
+
+
+def enrich(rows, state, capture):
+    jobs = {}
+    for row in rows:
+        if row.get("source") not in ("metrics", "logs"):
+            continue
+        pod = row["resource"]["name"]
+        row["verdict"] = MISSING
+        if pod not in state or row["container"] not in state[pod]:
+            row["reason"] = "identity_unresolved" if pod not in state else "container_unresolved"
+            continue
+        key = (pod, row["container"], row["predicate"], row.get("timestamp"), row.get("since_seconds"))
+        jobs.setdefault(key, []).append(row)
+    if not jobs:
+        return
+    if len(jobs) > 6:
+        raise ValueError("At most six distinct external reads per report")
+    conflicts = set()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        observations = list(pool.map(read_external, [g[0] for g in jobs.values()]))
+    for group, data in zip(jobs.values(), observations, strict=True):
+        for row in group:
+            row.update(data)
+            if "observed" not in row:
+                continue
+            if row["source"] == "logs":
+                row["verdict"] = "VERIFIED"
+                continue
+            current = row["timestamp"] is None
+            if current and not 0 <= time.time() - row["sample_unix"] <= 60:
+                row.update(reason="stale_sample")
+                continue
+            row["verdict"] = "VERIFIED" if row["observed"] == row["expected"] else "CONTRADICTED"
+            pod = row["resource"]["name"]
+            if current and row["predicate"] == RESTARTS:
+                count = state[pod][row["container"]]
+                if count is not None and abs(row["sample_unix"] - capture["started_unix"]) <= 60:
+                    row["kubernetes_container_restarts"] = count
+                    if count != row["observed"]:
+                        conflicts.add(pod)
+                        row.update(verdict=MISSING, reason="source_disagreement")
+            row["evidence_input_sha256"] = digest({k: v for k, v in row.items()
+                                                   if k not in ("text", "claim_index", "capture")})
+    for row in rows:
+        if row.get("predicate") == "pod_restart_count" and row["resource"]["name"] in conflicts:
+            row.update(verdict=MISSING, reason="source_disagreement")
+
+
+def corrected(rows, primary):
+    lines = [f"Namespace {primary['namespace']}"]
     findings = {}
-    for row in supported:
-        if row["verdict"] in ("VERIFIED", "CONTRADICTED") and "observed" in row:
-            findings.setdefault(row["predicate"], (row["observed"], []))[1].append(row["claim_index"]+1)
-    lines = [f"Pod {resource['namespace']}/{resource['name']} (UID {resource['uid']})"]
-    labels = {"phase": "Observed phase", "pod_restart_count": "Regular-container restart count"}
-    for field, (value, refs) in findings.items():
-        lines.append(f"{labels[field]}: {value} [claims {', '.join(map(str, refs))}]")
+    for row in rows:
+        if row["verdict"] not in ("VERIFIED", "CONTRADICTED") or "observed" not in row:
+            continue
+        ref = row["resource"]
+        label = f"{ref['kind']} {ref['name']} (UID {ref['uid']})"
+        if "container" in row:
+            label += " / "+row["container"]
+        if row["source"] == "logs":
+            fact = f"Log excerpt contains {row['predicate']} (last {row['since_seconds']}s at capture)"
+        elif row["source"] == "metrics":
+            fact = f"Prometheus {row['predicate']} at {row['sample_unix']}: {row['observed']} {row['unit']}"
+        else:
+            field = {"phase":"Observed phase", "pod_restart_count":"Regular-container restart count",
+                     "controller_parent":"Direct controller"}[row["predicate"]]
+            fact = f"{field}: {row['observed']}"
+        findings.setdefault((label, fact), []).append(str(row["claim_index"]+1))
+    for (label, fact), numbers in findings.items():
+        lines.append(f"{label} — {fact} [claims {', '.join(numbers)}]")
     if not findings:
         lines.append("No supported observation could be established.")
+    for row in rows:
+        if row.get("reason") == "source_disagreement" and row.get("source") == "metrics":
+            lines.append(f"Review claim {row['claim_index']+1} for {row['resource']['name']}/{row['container']}. "
+                         f"Kubernetes reported {row['kubernetes_container_restarts']} restarts and Prometheus "
+                         f"reported {row['observed']} at {row['sample_unix']}. Capture times differ.")
     lines.append("Root cause is not established.")
     unresolved = [str(r["claim_index"]+1) for r in rows if r["verdict"] not in ("VERIFIED", "CONTRADICTED")]
     if unresolved:
         lines.append("Needs review: " + ", ".join(unresolved))
-    result["corrected_report"] = "\n".join(lines)
+    return "\n".join(lines)
+
+
+def verify_report(doc):
+    refs, subjects = bindings(doc)
+    rows = extract(doc["report"], refs, subjects)
+    supported = [row for row in rows if "predicate" in row]
+    result = {"scope": SCOPE, "resource": doc["resource"], "results": rows}
+    if supported:
+        named = [row for row in supported if row["source"] in ("kubernetes", "ownership")]
+        claims = [{k: row[k] for k in ("source", "resource", "predicate", "expected")} for row in named]
+        pods = [ref for ref in refs.values() if ref["kind"] == "Pod"]
+        evidence = verify_live_named(claims, include_observed=True, container_refs=pods)
+        result.update(capture=evidence["capture"], projection_sha256=evidence["projection_sha256"])
+        for row, checked in zip(named, evidence["results"], strict=True):
+            row.update({k: v for k, v in checked.items() if k != "claim_index"})
+        enrich(rows, evidence["container_state"], evidence["capture"])
+        if time.time() - evidence["capture"]["started_unix"] > 60:
+            for row in named:
+                row.update(verdict=MISSING, reason="stale_capture")
+    result["corrected_report"] = corrected(rows, doc["resource"])
     return result
