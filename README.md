@@ -4,6 +4,8 @@ Readback checks structured claims against read-only Kubernetes, Prometheus and l
 
 ## Ask Readback by voice or text
 
+Try **Inspect failure demo** in Local commands. Pauses, “um” and repeated “try” are accepted. For “inspect failure demo or review”, the assistant waits for a choice. Click the desired action or tap **Talk** again and say “one”, “two” or “cancel”. Review on its own in this choice opens the latest incident.
+
 Open **Ask Readback** in the bottom right of the signed-in console. Use the normal Windows launcher with `-OpenConsole -Monitor`. Local command matching needs no model key. Type and press Enter or tap **Talk** once per English command. Allow microphone access only if you want speech recognition. **Speak replies** is optional. Browser speech services can process audio or replies online. Use typed local commands for sensitive environments. Voice input depends on browser support and microphone permissions.
 
 | Say or type | Result |

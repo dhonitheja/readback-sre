@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
     os.environ.update({"READBACK_LIVE_"+k:"demo" for k in ("KUBECTL","CONTEXT","NAMESPACE","KUBECONFIG")})
     os.environ.update(READBACK_AUDIT_PATH=root+"/journal",READBACK_SAVE_INCIDENTS="0")
     items=scenario(True)
+    items[0]["metadata"]["name"]="failure-demo-v1-api"
     app.state.observer=Observer(root+"/journal","demo")
     app.state.observer.sample(items,time.time())
     reports.credentials={"openai":("test","demo")}
@@ -54,12 +55,13 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
             page.route("**/*",route)
             if width==1440:
                 page.add_init_script("""window.spoken=[]
+                window.phrases=['Try uh, try to inspect failure. Uh demo or review.', 'one']
                 Object.defineProperty(window, 'speechSynthesis', {value:{
                   cancel(){},speak(reply){window.spoken.push(reply.text)}
                 }})
                 window.SpeechSynthesisUtterance=class {constructor(text){this.text=text}}
                 window.SpeechRecognition=class {
-                  start(){setTimeout(()=>this.onresult({results:[[{transcript:'Inspect checkout.'}]]}),10)}
+                  start(){setTimeout(()=>this.onresult({results:[[{transcript:window.phrases.shift()}]]}),10)}
                   stop(){} abort(){}
                 }""")
             else:
@@ -74,13 +76,20 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
                 page.click(".askVoice button")
             else:
                 expect(page.locator(".askVoice")).to_contain_text("Voice input unavailable")
-                ask("inspect checkout")
+                ask("inspect failure demo or review")
+            expect(page.get_by_role("button",name="2. Review latest incident")).to_be_visible()
+            assert not page.locator("dialog[open]").count()
+            post.assert_not_called()
+            if width==1440:
+                page.click(".askVoice button")
+            else:
+                page.get_by_role("button",name="1. Inspect pod failure-demo").click()
             expect(page.locator(".answered").last).to_contain_text("CrashLoopBackOff")
             ask("verify the pod is ready")
             expect(page.locator(".answered").last).to_contain_text("contradicted")
             if width==1440:
                 spoken=page.evaluate("window.spoken")
-                assert "CrashLoopBackOff" in spoken[0] and "contradicted" in spoken[1]
+                assert "CrashLoopBackOff" in spoken[-2] and "contradicted" in spoken[-1]
                 assert TOKEN not in str(spoken)
             ask("show metrics")
             expect(page.locator(".answered").last).to_contain_text("1 incident opened")

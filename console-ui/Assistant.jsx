@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {duration} from './IncidentReview'
-import {parse,labels,pickPod} from './commands.mjs'
+import {resolveLocal,labels,pickPod} from './commands.mjs'
 
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
 function say(text){
@@ -27,6 +27,7 @@ async function perform(step,valid){
       const v=await window.monitorView()
       if(!v.enabled)throw Error('Start the console with -Monitor.')
       if(!v.incidents.length)return 'No saved incidents in this monitor view.'
+      if(v.active>50)return 'More than 50 open incidents. Specify an incident number to review.'
       id=Math.max(...v.incidents.map(e=>e.id))
     }
     const info=await window.incidentStats('id='+id)
@@ -53,6 +54,7 @@ function Wave(){
   return <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2.3"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
 }
 function Assistant(){
+  const [choices,offer]=useState([])
   const [open,show]=useState(false),[input,edit]=useState(''),[chat,messages]=useState([])
   const [reading,read]=useState(false),[listening,listen]=useState(false),[busy,wait]=useState(false)
   const [provider,choose]=useState('local'),[preview,review]=useState(null),[plan,propose]=useState(null)
@@ -71,7 +73,7 @@ function Assistant(){
     generation.current++
     working.current=false
     speaker.current=false
-    halt();messages([]);edit('');review(null);propose(null);wait(false);choose('local');read(false)
+    halt();offer([]);messages([]);edit('');review(null);propose(null);wait(false);choose('local');read(false)
   }
   useEffect(()=>{
     window.resetAssistant=clear
@@ -84,7 +86,7 @@ function Assistant(){
     return ()=>{document.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',onHide)}
   },[])
   useEffect(()=>{if(open)field.current?.focus({preventScroll:true})},[open])
-  useEffect(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[chat,preview,plan,open])
+  useEffect(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[chat,preview,plan,open,choices])
   function append(text,user=false){
     messages(old=>[...old.slice(-15),{text,user}])
     if(!user&&visible.current&&speaker.current&&window.speechSynthesis&&!document.hidden){
@@ -102,7 +104,7 @@ function Assistant(){
     finally{if(valid()){working.current=false;wait(false)}}
   }
   function execute(steps){
-    propose(null)
+    offer([]);propose(null)
     run(async valid=>{
       const replies=[]
       for(const step of steps){
@@ -122,8 +124,14 @@ function Assistant(){
     }
     review(null);propose(null);edit('');append(question,true)
     if(provider==='local'||local){
-      const step=parse(question)
-      if(step)execute([step])
+      const result=resolveLocal(question,choices)
+      offer([])
+      if(result.cancel)append('Cancelled. Nothing ran.')
+      else if(result.choices){
+        offer(result.choices)
+        append('Which action? Tap a choice or say its number. '+result.choices.map((c,i)=>(i+1)+'. '+c.label).join('. '))
+      }
+      else if(result.step)execute([result.step])
       else append('I did not run that. Try “Inspect failure demo”, “Review incident one” or pick an AI planner for a longer request.')
     }else run(async valid=>{
       const data=await window.assistantRequest('preview',{question,provider})
@@ -152,12 +160,12 @@ function Assistant(){
     const ready=()=>mic.current===r
     r.onresult=e=>{
       if(!ready()||document.hidden)return
-      const command=e.results[0][0].transcript
+      const command=Array.from(e.results,result=>result[0].transcript).join(" ")
       mic.current=null;listen(false);r.stop()
       submit(command)
     }
     r.onerror=()=>{if(ready()){mic.current=null;listen(false);append('Voice input unavailable. Check browser permissions or type a command.')}}
-    r.onend=()=>{if(ready()){mic.current=null;listen(false)}}
+    r.onend=()=>{if(ready()){mic.current=null;listen(false);append('I didn’t hear a command. Tap Talk to try again.')}}
     try{listen(true);r.start()}catch{r.onerror()}
   }
   return <div className="assistantShell">
@@ -171,6 +179,10 @@ function Assistant(){
           <div className="askExamples">{examples.map(q=><button key={q} disabled={busy||listening} onClick={()=>submit(q,true)}>{q}</button>)}</div>
           <small>Shortcuts always run locally.</small></>}
         {chat.map(({text,user},i)=><div key={i} className={user?'asked':'answered'}>{text}</div>)}
+        {!!choices.length&&<div className="askExamples">
+          {choices.map((c,i)=><button key={i} disabled={listening||busy} onClick={()=>execute([c.step])}>{i+1}. {c.label}</button>)}
+          <button disabled={listening||busy} onClick={()=>submit('cancel',true)}>Cancel</button>
+        </div>}
         {busy&&<p role="status">Working…</p>}
         {preview&&<div className="askChoice"><b>Send to {preview.provider}?</b>
           <p>One paid request. Review the text below. The preview expires in 60 seconds.</p>
@@ -182,7 +194,7 @@ function Assistant(){
       </div>
       <div className="askControls">
         <div className="spread">
-          <select aria-label="Assistant mode" value={provider} disabled={busy||listening} onChange={e=>{choose(e.target.value);review(null);propose(null)}}>
+          <select aria-label="Assistant mode" value={provider} disabled={busy||listening} onChange={e=>{offer([]);choose(e.target.value);review(null);propose(null)}}>
             <option value="local">Local commands</option><option value="openai">OpenAI planner</option><option value="claude">Claude planner</option>
           </select>
           {window.speechSynthesis&&<label><input type="checkbox" checked={reading} onChange={e=>{speaker.current=e.target.checked;read(e.target.checked);silence()}}/> Speak replies</label>}

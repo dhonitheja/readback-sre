@@ -8,9 +8,40 @@ export const labels={
   preview:'Preview AI report',timeline:'Show evidence timeline',history:'Show saved investigations'
 }
 
+function normalize(text){
+  return text.toLowerCase().replace(/[’]/g,"'").replace(/[,.?!;:]+(?=\s|$)/g,' ')
+    .split(/\s+/).filter(w=>w&&!/^(?:uh+|um+|erm+|uhm+)$/.test(w)).join(' ')
+    .replace(/^(?:(?:hey |hi )?read ?back |please |(?:can|could|would) you |try (?:to )?|okay |ok )+/,'')
+    .replace(/ please$/,'').trim()
+}
+
+export function resolveLocal(text,choices=[]){
+  const q=normalize(text)
+  if(choices.length){
+    if(/^(?:cancel|nevermind|never mind|neither)$/.test(q))return {cancel:true}
+    const index=['one','two','three','four'].findIndex((word,i)=>
+      [word,String(i+1),'option '+word,'option '+(i+1),['first','second','third','fourth'][i]].includes(q))
+    if(choices[index])return {step:choices[index].step}
+    const matches=choices.filter(c=>c.step.action===q)
+    if(matches.length===1)return {step:matches[0].step}
+  }
+  const parts=q.split(/ or /)
+  if(parts.length===1)return {step:parse(q)}
+  if(parts.length>4)return {}
+  const options=parts.map(part=>{
+    const step=part==='review'?{action:'review'}:parse(part)
+    if(!step)return null
+    const label=step.action==='review'?(step.id?'Review incident '+step.id:'Review latest incident'):
+      step.text||[labels[step.action],step.target].filter(Boolean).join(' ')
+    return {step,label}
+  })
+  return options.every(Boolean)?{choices:options}:{}
+}
+
 export function parse(text){
-  const q=text.toLowerCase().trim().replace(/[.?!]+$/,'').replace(/\s+/g,' ')
-    .replace(/^(?:hey )?readback[,]? /,'').replace(/^please /,'')
+  const q=normalize(text)
+  if(/ (?:or|and then) /.test(q))return null
+  if(/^(?:review|open) (?:the )?(?:latest|last) incident$/.test(q))return {action:'review'}
   const rules=[
     ['health',/^(?:(?:show|check|summarize) (?:me )?(?:the )?)?(?:(?:deployment|cluster|system|workload) )?(?:health|status)$|^(?:what(?:'s| is) (?:failing|down)|how (?:is|are) (?:my |the )?(?:cluster|deployments)|are (?:all )?deployments healthy)$/],
     ['incidents',/^(?:(?:show|list|check) (?:me )?(?:all )?)?(?:open |active )?incidents$|^what incidents are open$/],

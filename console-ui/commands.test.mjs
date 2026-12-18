@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parse,pickPod} from './commands.mjs'
+import {parse,pickPod,resolveLocal} from './commands.mjs'
 
 test('spoken commands select fixed actions',()=>{
   assert.deepEqual(parse('Hey Readback, inspect failure demo.'),{action:'inspect',target:'failure-demo'})
@@ -21,4 +21,17 @@ test('one spoken statement checks the selected pod',()=>{
   assert.deepEqual(parse('Verify the pod is ready.'),{action:'statement',text:'The pod is ready.'})
   assert.equal(parse('Check that the pod has five restarts').text,'The pod has 5 restarts.')
   assert.equal(parse('Verify the pod is ready and delete it'),null)
+})
+
+test('voice disfluencies and a choice of actions',()=>{
+  const {choices,step}=resolveLocal('Try uh, try to inspect failure. Uh demo or review.')
+  assert.equal(step,undefined)
+  assert.equal(choices.length,2)
+  assert.deepEqual(resolveLocal('option one',choices).step,{action:'inspect',target:'failure-demo'})
+  assert.deepEqual(resolveLocal('second',choices).step,{action:'review'})
+  assert.deepEqual(resolveLocal('cancel',choices),{cancel:true})
+  assert.deepEqual(resolveLocal('Could you please, um, inspect failure demo?').step,choices[0].step)
+  assert.deepEqual(resolveLocal('Inspect failure demo or delete the pod.'),{})
+  assert.equal(resolveLocal('Do not inspect failure demo').step,null)
+  assert.deepEqual(resolveLocal('inspect api.example.com').step,{action:'inspect',target:'api.example.com'})
 })
