@@ -1,0 +1,131 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: readback-journal, namespace: readback-test}
+spec:
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests: {storage: 5Gi}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: readback-backups, namespace: readback-test}
+spec:
+  accessModes: [ReadWriteOncePod]
+  resources:
+    requests: {storage: 50Gi}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: readback-kubeconfig, namespace: readback-test}
+data:
+  config: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: local
+        cluster:
+          server: https://kubernetes.default.svc
+          certificate-authority: /reader/ca.crt
+    users:
+      - name: reader
+        user:
+          tokenFile: /reader/token
+    contexts:
+      - name: readback-reader
+        context: {cluster: local, user: reader, namespace: readback-test}
+    current-context: readback-reader
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: readback-service, namespace: readback-test}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: readback-service}
+  template:
+    metadata:
+      labels: {app: readback-service}
+    spec:
+      serviceAccountName: readback-reader
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: api
+          image: readback-service:local
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 200m, memory: 256Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          env:
+            - {name: READBACK_USERS_FILE, value: /access/users.json}
+            - {name: READBACK_MONITOR, value: "1"}
+            - {name: READBACK_STANDBY, value: "1"}
+            - {name: READBACK_SAVE_INCIDENTS, value: "1"}
+            - {name: READBACK_LIVE_CONTEXT, value: readback-reader}
+            - {name: READBACK_LIVE_KUBECTL, value: /usr/local/bin/kubectl}
+            - {name: READBACK_LIVE_KUBECONFIG, value: /config/config}
+            - {name: READBACK_LIVE_NAMESPACE, value: readback-test}
+            - {name: READBACK_AUDIT_PATH, value: /data/verification.sqlite3}
+          volumeMounts:
+            - {name: journal, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: access, mountPath: /access, readOnly: true}
+            - {name: reader, mountPath: /reader, readOnly: true}
+            - {name: config, mountPath: /config, readOnly: true}
+          readinessProbe:
+            exec:
+              command: [python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8767/health/ready', timeout=3)"]
+            timeoutSeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: [python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8767/health/live', timeout=3)"]
+            timeoutSeconds: 5
+            initialDelaySeconds: 30
+            periodSeconds: 15
+        - name: backup
+          image: readback-service:local
+          securityContext: *restricted
+          command: [python, -u, -c]
+          args:
+            - |
+              import time, pathlib, journal_backup
+              db = pathlib.Path('/data/verification.sqlite3')
+              while not db.exists():
+                  time.sleep(10)
+              while True:
+                  print(journal_backup.maintain(db, '/backups'))
+                  time.sleep(86400)
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - {name: journal, mountPath: /data}
+            - {name: backups, mountPath: /backups}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 100Mi}
+        - name: journal
+          persistentVolumeClaim: {claimName: readback-journal}
+        - name: backups
+          persistentVolumeClaim: {claimName: readback-backups}
+        - name: access
+          secret: {secretName: readback-access, defaultMode: 288}
+        - name: config
+          configMap: {name: readback-kubeconfig}
+        - name: reader
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]

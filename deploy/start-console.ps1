@@ -4,6 +4,9 @@ param(
     [switch]$Prometheus,
     [switch]$SaveIncidents,
     [switch]$Monitor,
+    [switch]$RenewReader,
+    [string]$UsersFile,
+    [string]$WebhooksFile,
     [switch]$OpenConsole,
     [switch]$AIReports,
     [switch]$CheckMcp,
@@ -37,10 +40,40 @@ $settings = @{
     READBACK_API_TOKEN = (& $pythonExe -c "import secrets; print(secrets.token_urlsafe(32))")
 }
 if ($LASTEXITCODE -ne 0 -or !$settings.READBACK_API_TOKEN) { throw "Token generation failed" }
+if ($UsersFile) {
+    if ($OpenConsole -or $CheckProviders -or $CheckMcp) { throw "Use individual tokens in manual console mode." }
+    $settings.READBACK_USERS_FILE = (Resolve-Path -LiteralPath $UsersFile).Path
+} elseif (Test-Path Env:READBACK_USERS_FILE) { throw "Pass -UsersFile explicitly for operator mode." }
+if ($WebhooksFile) {
+    if (!$Monitor) { throw "Webhooks require -Monitor." }
+    $settings.READBACK_WEBHOOKS_FILE = (Resolve-Path -LiteralPath $WebhooksFile).Path
+}
 $previous = @{}
+$renewal = $null
 try {
     New-Item -ItemType Directory -Path (Split-Path $settings.READBACK_AUDIT_PATH) -Force | Out-Null
     & (Join-Path $PSScriptRoot 'new-reader-config.ps1') -OutputPath $reader
+    if ($RenewReader) {
+        $renewal = Start-Job -ArgumentList $reader, (Join-Path $PSScriptRoot 'new-reader-config.ps1') -ScriptBlock {
+            param($destination, $scriptPath)
+            $ErrorActionPreference = "Stop"
+            $delay = 2400
+            while ($true) {
+                Start-Sleep -Seconds $delay
+                $next = $destination + "." + [guid]::NewGuid().ToString('N')
+                try {
+                    & $scriptPath -OutputPath $next | Out-Null
+                    [IO.File]::Replace($next, $destination, ($next + ".old"))
+                    $delay = 2400
+                } catch {
+                    $delay = 60
+                } finally {
+                    if (Test-Path -LiteralPath ($next + ".old")) { Remove-Item -LiteralPath ($next + ".old") -Force }
+                    if (Test-Path -LiteralPath $next) { Remove-Item -LiteralPath $next -Force }
+                }
+            }
+        }
+    }
     foreach ($key in $settings.Keys) {
         $previous[$key] = [Environment]::GetEnvironmentVariable($key, "Process")
         [Environment]::SetEnvironmentVariable($key, $settings[$key], "Process")
@@ -64,11 +97,19 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Console startup failed." }
         return
     }
-    Set-Clipboard -Value $settings.READBACK_API_TOKEN
-    Write-Host "Open http://127.0.0.1:8767/console and paste the temporary token from your clipboard. Clear the clipboard after pasting."
+    if ($UsersFile) {
+        Write-Host "Open http://127.0.0.1:8767/console and use your individual token."
+    } else {
+        Set-Clipboard -Value $settings.READBACK_API_TOKEN
+        Write-Host "Open http://127.0.0.1:8767/console and paste the temporary token from your clipboard. Clear the clipboard after pasting."
+    }
     & $pythonExe (Join-Path $PSScriptRoot '..\verification_api.py') @consoleArgs
     if ($LASTEXITCODE -ne 0) { throw "Readback server stopped with exit code $LASTEXITCODE" }
 } finally {
+    if ($renewal) {
+        Stop-Job -Job $renewal -ErrorAction SilentlyContinue
+        Remove-Job -Job $renewal -Force -ErrorAction SilentlyContinue
+    }
     foreach ($key in $previous.Keys) {
         [Environment]::SetEnvironmentVariable($key, $previous[$key], "Process")
     }

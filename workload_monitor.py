@@ -1,5 +1,6 @@
-"""Optional, single-process Deployment observer. No model calls or Kubernetes writes."""
+"""Optional, single-writer Deployment observer. No model calls or Kubernetes writes."""
 import asyncio
+import monitor_delivery as delivery
 import json
 import os
 import sqlite3
@@ -95,9 +96,10 @@ class Observer:
                 opened REAL, recovered REAL, baseline TEXT, final TEXT)""")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_open_event
                 ON monitor_events(scope,uid) WHERE recovered IS NULL""")
+            delivery.setup(db)
             db.execute("BEGIN IMMEDIATE")
             active={r["uid"]:r for r in db.execute(
-                "SELECT uid,opened FROM monitor_events WHERE scope=? AND recovered IS NULL",(self.scope,))}
+                "SELECT id,uid,opened FROM monitor_events WHERE scope=? AND recovered IS NULL",(self.scope,))}
             self.streak={k:v for k,v in self.streak.items() if k in {r["uid"] for r in rows}}
             for row in rows:
                 uid=row["uid"]
@@ -118,14 +120,16 @@ class Observer:
                 self.streak[uid]=(signature,count,first)
                 if uid not in active and (row["state"]=="Failing" or
                         (row["state"]=="Below target" and count>=2)):
-                    db.execute("""INSERT INTO monitor_events(scope,uid,name,reason,opened,baseline)
+                    event = db.execute("""INSERT INTO monitor_events(scope,uid,name,reason,opened,baseline)
                                   VALUES (?,?,?,?,?,?)""",(self.scope,uid,row["name"],row["reason"],
                                                           stamp,json.dumps(row)))
+                    delivery.queue(db, event.lastrowid, "Opened", row["name"])
                 elif uid in active and row["state"]=="Healthy" and stamp>active[uid]["opened"]:
                     if count>=3 and stamp-first>=10:
                         db.execute("""UPDATE monitor_events SET recovered=?,final=?
                             WHERE scope=? AND uid=? AND recovered IS NULL""",
                             (stamp,json.dumps(row),self.scope,uid))
+                        delivery.queue(db, active[uid]["id"], "Recovered", row["name"])
                     else:
                         row["state"]="Recovering"
                         row["reason"]=f"{count} stable samples"
@@ -149,27 +153,105 @@ def poll(observer,config):
         observer.unavailable()
 
 
-async def loop(observer,config):
+def publish(observer):
+    with closing(sqlite3.connect(observer.path, timeout=3)) as db, db:
+        delivery.setup(db)
+        db.execute("CREATE TABLE IF NOT EXISTS monitor_state(scope TEXT PRIMARY KEY, data TEXT)")
+        waiting, failed = db.execute("""SELECT count(*),coalesce(sum(attempts>=6),0)
+            FROM delivery WHERE delivered IS NULL""").fetchone()
+        try:
+            delivery.endpoints()
+            invalid = False
+        except (OSError, TypeError, ValueError, AttributeError):
+            invalid = True
+        observer.view = dict(observer.view, pending=waiting-failed, failed=failed, invalidHooks=invalid)
+        db.execute("INSERT OR REPLACE INTO monitor_state VALUES (?,?)",
+                   (observer.scope, json.dumps(observer.view)))
+
+
+def current(observer):
+    if os.getenv("READBACK_STANDBY") != "1":
+        return observer.view
+    try:
+        with closing(sqlite3.connect(observer.path, timeout=1)) as db:
+            record = db.execute("SELECT data FROM monitor_state WHERE scope=?", (observer.scope,)).fetchone()
+            if record:
+                return json.loads(record[0])
+    except (sqlite3.Error, ValueError):
+        pass
+    return {"enabled": True, "status": "Unavailable", "incidents": [], "workloads": []}
+
+
+def acquire(path):
+    # Local Linux filesystem only. Kernel releases the lock on worker exit.
+    import fcntl
+    handle = open(str(path)+".leader", "a")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    return handle
+
+
+async def loop(observer, config):
+    lock = None
+    standby = os.getenv("READBACK_STANDBY") == "1"
+    try:
+        while True:
+            if standby and lock is None:
+                lock = acquire(observer.path)
+                if lock is None:
+                    await asyncio.sleep(2)
+                    continue
+            if standby:
+                prior = await asyncio.to_thread(current, observer)
+                observer.view.update(incidents=prior.get("incidents", []), active=prior.get("active", 0))
+            await asyncio.to_thread(poll, observer, config)
+            try:
+                await asyncio.to_thread(publish, observer)
+            except sqlite3.Error:
+                observer.unavailable()
+            await asyncio.sleep(5)
+    finally:
+        if lock:
+            lock.close()
+
+
+async def dispatch(path):
     while True:
-        await asyncio.to_thread(poll,observer,config)
-        await asyncio.sleep(5)
+        try:
+            await asyncio.to_thread(delivery.deliver, path)
+        except Exception:
+            import logging
+            logging.error("Readback delivery queue unavailable")
+        await asyncio.sleep(3)
 
 
 @asynccontextmanager
 async def lifespan(app):
-    task=None
-    if os.getenv("READBACK_MONITOR")=="1":
-        config=[os.getenv("READBACK_LIVE_"+k) for k in ("KUBECTL","CONTEXT","NAMESPACE","KUBECONFIG")]
-        path=os.getenv("READBACK_AUDIT_PATH","")
+    tasks = []
+    if "READBACK_USERS_FILE" in os.environ:
+        from operator_access import policy
+        policy()
+    if os.getenv("READBACK_MONITOR") == "1":
+        from verification_audit import connect, check
+        config = [os.getenv("READBACK_LIVE_"+k) for k in ("KUBECTL","CONTEXT","NAMESPACE","KUBECONFIG")]
+        path = os.getenv("READBACK_AUDIT_PATH","")
         if not all(config) or not Path(path).is_absolute():
             raise RuntimeError("Monitoring requires configured reader and absolute audit path")
-        observer=Observer(path,digest(config[1:3]))
-        app.state.observer=observer
-        task=asyncio.create_task(loop(observer,config))
+        with closing(connect(path)) as db:
+            check(db)
+        observer = Observer(path,digest(config[1:3]))
+        app.state.observer = observer
+        tasks.append(asyncio.create_task(loop(observer,config)))
+        if "READBACK_WEBHOOKS_FILE" in os.environ:
+            tasks.append(asyncio.create_task(dispatch(path)))
+    app.state.tasks = tasks
     try:
         yield
     finally:
-        if task:
+        for task in tasks:
             task.cancel()
-            await asyncio.gather(task,return_exceptions=True)
-            app.state.observer=None
+        await asyncio.gather(*tasks,return_exceptions=True)
+        app.state.observer = None

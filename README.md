@@ -2,6 +2,10 @@
 
 Readback checks structured claims against read-only Kubernetes, Prometheus and log evidence. A matching observation alone cannot establish root cause.
 
+## Service deployment and operator access
+
+See the [operations guide](OPERATIONS.md) for individual tokens, Windows credential renewal, Kubernetes deployment, alert configuration, retention, verified restore and the process failover exercise. These features are opt-in. The service needs staging validation before production rollout.
+
 ## Try a one-minute incident demo
 
 Run `python demo_replay.py` in the project environment and open `Readback-Demo.html` in a browser. The generated file works offline. The generator runs the report verifier and deployment monitor against synthetic Kubernetes objects. No provider key, cluster or paid request is required.
@@ -16,11 +20,11 @@ With the Windows reader setup below and the previous console stopped, run
 .\deploy\start-console.ps1 -PythonPath $python -OpenConsole -Monitor -SaveIncidents -AuditPath "D:\Ideas\Readback-SRE-Audit\verification.sqlite3"
 ```
 
-Overview shows deployment health, inspection shortcuts and up to 50 incidents, open first. The single API process checks one namespace five seconds after each read, including when the tab is closed. Monitoring is off by default. Each read accepts up to 500 objects. The authenticated endpoint is `GET /v1/monitor`. Container errors, two or more observed restart increments between adjacent checks, or two consecutive below-target readings open an incident. Rollouts can also trigger these signals.
+Overview shows deployment health, inspection shortcuts and up to 50 incidents, open first. The active monitor checks one namespace five seconds after each read, including when the tab is closed. Monitoring is off by default. Each read accepts up to 500 objects. The authenticated endpoint is `GET /v1/monitor`. Container errors, two or more observed restart increments between adjacent checks, or two consecutive below-target readings open an incident. Rollouts can also trigger these signals.
 
 Recovery needs three stable healthy readings over at least ten seconds with matching deployment UID, generation, pod identities and restart counts. Missing data, a failed read or gaps over 30 seconds break the streak. Deleted and scaled-down workloads can remain unresolved. Duration measures detection through observed recovery and may include gaps. Reads are separate and can miss short failures.
 
-Use one process and a separate protected SQLite file per cluster. The monitor stores identifiers, counters, trigger and recovery snapshots in monitor_events, separate from pinned investigations and the verification hash chain. There is no automatic retention or external notification. This is a local demo for a trusted operator. The one-hour reader needs renewal. Production use still requires supervised operation, per-user access controls, retention, alert delivery and live load and outage testing.
+Use a separate protected database per cluster. The monitor stores identifiers, counters, trigger and recovery snapshots in monitor_events, separate from pinned investigations and the verification hash chain. The Windows launcher uses a single process. The Linux service uses two workers with an exclusive local leader lock.
 
 ## Local verification console on Windows
 

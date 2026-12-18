@@ -22,7 +22,9 @@ from benchmark_multisource import compare, rule
 from benchmark_projection import checked_payload
 from trusted_evidence import retrieve
 
-from workload_monitor import lifespan
+from workload_monitor import lifespan, current
+from operator_access import require_role
+from verification_audit import actor
 
 app=FastAPI(lifespan=lifespan,title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
@@ -72,6 +74,8 @@ async def console_login(request: Request):
     if (request.headers.get("host") != "127.0.0.1:8767" or
             request.headers.get("origin") != "http://127.0.0.1:8767" or request.url.query):
         raise HTTPException(403, "Invalid console origin")
+    if "READBACK_USERS_FILE" in os.environ:
+        raise HTTPException(403, "Use your individual operator token")
     token = login.redeem(request.headers.get("x-readback-code", ""))
     return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
 
@@ -87,15 +91,31 @@ async def console_logout(request: Request):
 def authorize(request: Request):
     if request.headers.get("host") not in ("127.0.0.1:8767","localhost:8767"):
         raise HTTPException(403,"Invalid host")
+    actor.set(None)
+    if len(request.headers.getlist("authorization")) != 1:
+        raise HTTPException(401,"Authorization required")
     header = request.headers.get("authorization","").encode()
+    if "READBACK_USERS_FILE" in os.environ:
+        return require_role(request, header)
     if not secrets.compare_digest(header, ("Bearer "+TOKEN).encode()) and not login.accepts(header):
         raise HTTPException(401,"Authorization required")
+
+@app.get("/health/live")
+@app.get("/health/ready")
+async def health(request: Request):
+    ok = all(not t.done() for t in getattr(app.state, "tasks", []))
+    observer = getattr(app.state, "observer", None)
+    if observer and request.url.path.endswith("/ready"):
+        view = await run_in_threadpool(current, observer)
+        ok = ok and view.get("status") == "Live" and 0 <= time.time()-view["captured"] <= 30
+    return JSONResponse({"ok": ok}, status_code=200 if ok else 503, headers={"Cache-Control": "no-store"})
+
 
 @app.get("/v1/monitor")
 async def monitor(request: Request):
     authorize(request)
     observer=getattr(request.app.state,"observer",None)
-    view=observer.view if observer else {"enabled":False}
+    view=await run_in_threadpool(current,observer) if observer else {"enabled":False}
     if view.get("status")=="Live" and not 0<=time.time()-view["captured"]<=30:
         view={**view,"status":"Stale","workloads":[]}
     return JSONResponse(view,headers={"Cache-Control":"no-store"})
@@ -259,7 +279,7 @@ async def verify(request: Request):
 
 if __name__=="__main__":
     import uvicorn
-    if not os.environ.get("READBACK_API_TOKEN"):
+    if not os.environ.get("READBACK_API_TOKEN") and "READBACK_USERS_FILE" not in os.environ:
         raise SystemExit("Set READBACK_API_TOKEN before starting the API")
     import sys
     if "--ai-reports" in sys.argv:

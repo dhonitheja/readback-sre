@@ -10,6 +10,8 @@ function Monitor({view}){
   return <section className="observer">
     <div className="spread"><h2>Deployment monitor</h2>
       <strong className={live?'VERIFIED':'CONTRADICTED'}>{view.status} {live?' · '+clock(view.captured):''}</strong></div>
+    {view.invalidHooks&&<p role="alert">Check webhook configuration. New alerts cannot be queued.</p>}
+    {(view.pending>0||view.failed>0)&&<p role="status">Notifications · {view.pending} queued · {view.failed} failed after retries</p>}
     {!live&&<p role="status">No current reading. Check the reader session and cluster connection. Saved events are historical.</p>}
     {live&&<><small>Namespace deployments · {view.active} open incidents · Checks every 5 seconds after each read</small>
     <div className="workloads">{view.workloads.map(w=><article key={w.uid}>

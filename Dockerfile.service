@@ -1,0 +1,13 @@
+# Supply an approved, digest-pinned kubectl image with /bin/kubectl.
+ARG KUBECTL_IMAGE
+FROM ${KUBECTL_IMAGE} AS cli
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+WORKDIR /app
+COPY --from=cli /bin/kubectl /usr/local/bin/kubectl
+COPY requirements-test.txt .
+RUN grep -E '^(fastapi|uvicorn|cryptography|PyYAML)==' requirements-test.txt > runtime.txt && python -m pip install --no-cache-dir -r runtime.txt
+COPY . .
+ENV PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
+USER 65532:65532
+RUN python -c 'import verification_api' && kubectl version --client
+CMD ["python","-m","uvicorn","verification_api:app","--host","127.0.0.1","--port","8767","--workers","2","--limit-concurrency","32","--no-access-log","--no-proxy-headers"]

@@ -1,4 +1,5 @@
 """Local SQLite journal; detects edits, not privileged full-chain rewrite or truncation."""
+from contextvars import ContextVar
 import os
 import json
 import hashlib
@@ -6,6 +7,8 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
+
+actor = ContextVar("operator", default=None)
 
 def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
@@ -41,6 +44,8 @@ def append(path,source,claims,result,elapsed):
                 "results":[{"claim_index":r["claim_index"],"verdict":r["verdict"],
                             "evidence_input_sha256":r.get("evidence_input_sha256")} for r in result["results"]],
                 "previous":previous}
+        if actor.get():
+            record["actor"]=actor.get()
         fingerprint=digest(record)
         db.execute("INSERT INTO audit VALUES (?,?,?)",(count+1,canonical(record).decode(),fingerprint))
         if source=="/v1/inspect/live":

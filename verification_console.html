@@ -274,7 +274,7 @@ async function request(path,body,asText=false){
     browserToken="";
     $("token").readOnly=false;
     $("token").placeholder="Paste the current server token";
-    throw Error("Sign-in rejected. Restart with -OpenConsole or use the token from the current server.");
+    throw Error("Sign-in rejected. Check your individual token and expiry, or restart a single-user console with -OpenConsole.");
   }
   if(!response.ok) throw Error((await response.json()).detail||"Request failed.");
   return asText?response.text():response.json();
