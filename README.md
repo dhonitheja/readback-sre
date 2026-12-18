@@ -27,6 +27,21 @@ Apply the updated reader role once with `kubectl --context kind-readback-sre app
 - Review timestamped status transitions and event summaries in UTC. Separate list reads are non-atomic. The reader requests one namespace page of up to 500 events and retains up to 100 latest timestamped records matching the selected identities. Events can expire. Missing permissions or oversized responses leave status available. Raw messages are omitted. The download includes identifiers, the observation hash and an audit receipt when enabled.
 - **Verify report** also checks explicit sentences such as “The pod is Ready.”, “The pod container nginx is in CrashLoopBackOff.”, “The pod container nginx last terminated with OOMKilled.” and “The pod deployment has 1 available replica.” Use regular container names for manual reports. Missing status yields insufficient telemetry. These checks use a fresh resource list, independent of the timeline. Neither an event nor a termination alone establishes incident cause.
 
+### Check a changing container state
+
+Select a pod and click **Sample 12 times**. Each read starts five seconds after the preceding check finishes. Stop between reads or switch pods to cancel. Each sample uses the inspection endpoint and creates a receipt when auditing is enabled. The watch uses no AI provider. **Download incident JSON** includes the sampled states and timestamps.
+
+The local process keeps up to 64 samples per container for five minutes across inspections and status report checks, with at most 256 container keys. History is shared across tabs on that server and isolated by collector configuration, namespace, pod name and UID, container group and name. Restarting the server loses history. It cannot reconstruct earlier kubectl output. A falling restart counter begins a new series. Rates require at least five seconds and complete counts.
+
+Compare these two statements using **Verify report**. Replace nginx with the selected regular container name.
+
+```text
+The pod container nginx is in CrashLoopBackOff.
+The pod container nginx was in CrashLoopBackOff in the last 5 minutes.
+```
+
+The first checks the new snapshot. The second includes the new snapshot and requires at least one matching state sample. Absent samples give insufficient telemetry. A recurring failure pattern requires a sampled CrashLoopBackOff and failure states at two different restart counts (CrashLoopBackOff, Error or OOMKilled). Related BackOff warnings require a matching pod identity and container field path. Warnings alone cannot prove the state or its cause.
+
 ## Generate and independently check an AI draft
 
 Start the local console with the provider you want. The following example uses OpenAI.

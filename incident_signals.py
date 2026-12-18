@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
+from incident_history import history
 from kubernetes_evidence import collect, event_page
 from live_evidence import _lock
 from resource_identity import identity
@@ -149,7 +150,13 @@ def correlate(data, page):
         if not stamp:
             continue
         reason = event.get("reason")
-        events.append(dict(utc=stamp, target=obj["kind"]+"/"+obj["name"], source="event",
+        binding = {}
+        if obj.get("kind") == "Pod":
+            for c in data["containers"]:
+                if obj.get("fieldPath") == "spec."+c["group"]+"{"+c["name"]+"}":
+                    binding = dict(container=c["name"], group=c["group"])
+                    break
+        events.append(dict(**binding, utc=stamp, target=obj["kind"]+"/"+obj["name"], source="event",
                            signal=reason if reason in REASONS else "Other",
                            warning=event.get("type") == "Warning",
                            count=number(series.get("count", event.get("count"))) or 1))
@@ -180,22 +187,26 @@ def inspect_incident(doc):
             raise RuntimeError("Capture expired")
         data["timeline"].sort(key=lambda row: row["utc"])
         data["capture"] = dict(started_unix=started, resources_finished_unix=resource_end, finished_unix=finished)
-        data["scope"] = SCOPE
+        history.record(data, config, started, finished)
+        data["scope"] = SCOPE + " History covers observed samples only, up to five minutes. Rates are interval averages."
         data["results"] = [dict(claim_index=0, verdict="OBSERVED", evidence_input_sha256=digest(data))]
         return data
     finally:
         _lock.release()
 
 
-def check_status_rows(items, rows):
+def check_status_rows(items, rows, config, started):
     """Evaluate bounded report clauses from the same pod list as phase checks."""
     cache = {}
+    now = time.time()
     for row in rows:
         ref = row["resource"]
         row["verdict"] = "INSUFFICIENT_TELEMETRY"
         key = (ref["namespace"],ref["name"],ref["uid"])
         if key not in cache:
             cache[key] = observations(items, ref) if resolve(items, ref) else None
+            if cache[key] is not None:
+                history.record(cache[key], config, started, now)
         evidence = cache[key]
         if evidence is None:
             row["reason"] = "identity_unresolved"
@@ -210,13 +221,23 @@ def check_status_rows(items, rows):
         else:
             matches = [c for c in evidence["containers"] if c["group"] == "containers"
                        and c["name"] == row["container"]]
-            value = matches[0][field] if len(matches) == 1 else None
+            if field in ("state", "recent_backoff") and len(matches) == 1:
+                trend = matches[0]["history"]
+                row["backoff_unix"] = trend["backoff_unix"]
+                row["current_state"] = matches[0]["state"]
+                row["sample_count"] = len(trend["samples"])
+                row["recurring_failure"] = trend["recurring_failure"]
+            if field == "recent_backoff":
+                value = "CrashLoopBackOff" if row.get("backoff_unix") is not None else None
+            else:
+                value = matches[0][field] if len(matches) == 1 else None
             if field == "previous" and len(matches) == 1 and matches[0]["state"] in (
                     "terminated", "OOMKilled", "Completed", "Error", "unknown"):
                 # A current termination can be newer than lastState.
                 value = None
         row["evidence_input_sha256"] = digest([evidence, field, row.get("container"), row["expected"]])
         if value in (None, "Unknown", "unknown", "waiting", "terminated"):
-            row["reason"] = "status_unresolved"
+            row["reason"] = ("no_backoff_sample" if field == "recent_backoff" and len(matches) == 1
+                             else "status_unresolved")
             continue
         row.update(observed=value, verdict="VERIFIED" if value == row["expected"] else "CONTRADICTED")

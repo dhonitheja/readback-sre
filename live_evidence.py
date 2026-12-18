@@ -57,12 +57,12 @@ def verify_live_named(claims, *, include_observed=False, container_refs=None, st
         raise RuntimeError("Live collector busy")
     try:
         items,started,finished=collect(*values,structured_only=True)
-        if status_rows:
-            from incident_signals import check_status_rows
-            check_status_rows(items, status_rows)
         digest,results=verify_named(items,claims,values[2],include_observed=include_observed)
         if not 0<=time.time()-started<=60:
             raise RuntimeError("Live capture expired")
+        if status_rows:
+            from incident_signals import check_status_rows
+            check_status_rows(items, status_rows, values, started)
         extra = {} if container_refs is None else {"container_state": _container_state(items, container_refs)}
         return {**extra,"scope":"structured Kubernetes capture; resource lists not atomic; restart counts cover regular containers only","capture":{"started_unix":started,"finished_unix":finished},"projection_sha256":digest,"results":results}
     finally:

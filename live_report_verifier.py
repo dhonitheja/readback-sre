@@ -99,6 +99,8 @@ def parse_predicate(text, ref, refs):
     if not container:
         return None
     name, tail = container.groups()
+    if tail == "was in crashloopbackoff in the last 5 minutes":
+        return dict(source="status", predicate="recent_backoff", expected="CrashLoopBackOff", container=name)
     for reason in ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull"):
         if tail == "is in " + reason.lower():
             return dict(source="status", predicate="state", expected=reason, container=name)
@@ -258,6 +260,8 @@ def corrected(rows, primary):
             label += " / "+row["container"]
         if row["source"] == "logs":
             fact = f"Log excerpt contains {row['predicate']} (last {row['since_seconds']}s at capture)"
+        elif row["predicate"] == "recent_backoff":
+            fact = "CrashLoopBackOff sampled at " + time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(row["backoff_unix"]))
         elif row["source"] == "metrics":
             fact = f"Prometheus {row['predicate']} at {row['sample_unix']}: {row['observed']} {row['unit']}"
         else:
@@ -269,6 +273,8 @@ def corrected(rows, primary):
                      "phase":"Observed phase", "pod_restart_count":"Regular-container restart count",
                      "controller_parent":"Direct controller"}[row["predicate"]]
             fact = f"{field}: {row['observed']}"
+            if row.get("backoff_unix") is not None and row["observed"] != "CrashLoopBackOff":
+                fact += ". CrashLoopBackOff sampled at " + time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(row["backoff_unix"]))
         findings.setdefault((label, fact), []).append(str(row["claim_index"]+1))
     for (label, fact), numbers in findings.items():
         lines.append(f"{label} — {fact} [claims {', '.join(numbers)}]")

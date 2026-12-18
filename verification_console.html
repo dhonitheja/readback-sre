@@ -49,12 +49,15 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <label>Optional alias, e.g. API for “the API pod”<input id="alias" maxlength="63" autocomplete="off"></label>
 </div>
 <small id="binding">Select a pod to bind its UID.</small>
-<div class="row" style="margin:12px 0"><button id="inspectPod">Inspect pod and events</button><small id="signalStatus" role="status"></small></div>
+<div class="row" style="margin:12px 0"><button id="inspectPod">Inspect pod and events</button><button id="watchPod">Sample 12 times</button><small id="signalStatus" role="status"></small></div>
 <section id="signals" hidden>
 <h2>Incident evidence</h2>
 <div id="signalsSummary" style="overflow-wrap:anywhere"></div>
 <div class="scroll"><table><thead><tr><th>Container</th><th>Current state</th><th>Last termination</th><th>Restarts</th></tr></thead><tbody id="containersTable"></tbody></table></div>
 <p>Missing details appear as —. Replica differences can occur during a rollout. A previous termination does not establish the cause of a current failure.</p>
+<h2>Last five minutes</h2>
+<small>Sampling reads status and events every five seconds after each check. Gaps are possible. Rates average the sampled interval. A BackOff event alone cannot establish a crash loop.</small>
+<div id="stateHistory" style="margin:12px 0;overflow-wrap:anywhere"></div>
 <h2>Evidence timeline</h2>
 <small>UTC, oldest first. Repeated events appear once at the latest reported time.</small>
 <div class="scroll" style="max-height:340px"><table><thead><tr><th>Time</th><th>Source</th><th>Resource</th><th>Observation</th></tr></thead><tbody id="timelineTable"></tbody></table></div>
@@ -65,6 +68,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <small>Use the actual regular container name. The previous termination is separate from the current state.</small>
 <pre>The pod is Ready.
 The pod container nginx is in CrashLoopBackOff.
+The pod container nginx was in CrashLoopBackOff in the last 5 minutes.
 The pod container nginx is in ImagePullBackOff.
 The pod container nginx last terminated with OOMKilled.
 The pod deployment has 1 available replica.</pre></details>
@@ -251,6 +255,7 @@ async function request(path,body){
   if(body){opts.method="POST";opts.headers["Content-Type"]="application/json";opts.body=body}
   const response=await fetch(path,opts);
   if(response.status===401){
+    stopWatch();
     resetInspection();
     clearRuns();
     browserToken="";
@@ -300,6 +305,7 @@ function clearSession(){
 function action(id,fn){
   $(id).onclick=async()=>{
     if(busy)return;
+    if(id!=="inspectPod")stopWatch();
     busy=true;
     const controls=document.querySelectorAll("button,input,select,textarea");
     controls.forEach(c=>c.disabled=true);
@@ -307,12 +313,52 @@ function action(id,fn){
     finally{controls.forEach(c=>c.disabled=false);busy=false}
   };
 }
+let watchTimer=null, remaining=0;
+function stopWatch(){
+  clearTimeout(watchTimer);
+  remaining=0;
+  $("watchPod").textContent="Sample 12 times";
+}
+$("watchPod").onclick=()=>{
+  if(remaining){stopWatch();return}
+  if(busy||!selected("subject")){$("signalStatus").textContent="Select a primary pod first.";return}
+  remaining=12;
+  return watchTick();
+};
+async function watchTick(){
+  if(!remaining)return;
+  if(busy){stopWatch();return}
+  $("watchPod").textContent="Stop sampling ("+remaining+" left)";
+  await $("inspectPod").onclick();
+  remaining=Math.max(0,remaining-1);
+  if(!remaining||!inspection){stopWatch();return}
+  $("watchPod").textContent="Stop sampling ("+remaining+" left)";
+  watchTimer=setTimeout(watchTick,5000);
+}
+function showHistory(c){
+  const h=c.history;
+  if(!h)return;
+  const panel=$("stateHistory");
+  const when=t=>new Date(t*1000).toISOString();
+  const heading=c.name+(c.group==="initContainers"?" (init)":"");
+  add(panel,"strong",heading+" · "+(h.recurring_failure?"Recurring failure pattern":"Current state "+c.state),
+      h.recurring_failure?"NOT_VERIFIABLE":"");
+  const rate=h.restarts_per_minute===null?"Rate unavailable":h.restarts_per_minute+" restarts/min";
+  const delta=h.restart_delta===null?"Change unknown":"+"+h.restart_delta+" restarts";
+  add(panel,"p",h.samples.length+" samples over "+h.interval_seconds+" s · "+delta+" · "+rate);
+  add(panel,"p",h.backoff_unix===null?"No CrashLoopBackOff sample in this window.":
+    "Most recent CrashLoopBackOff sample · "+when(h.backoff_unix));
+  if(h.backoff_event_utc.length)add(panel,"p","Related BackOff warning · "+h.backoff_event_utc.at(-1));
+  const details=add(panel,"details","");
+  add(details,"summary","View timestamped samples");
+  add(details,"pre",h.samples.map(s=>when(s.unix)+"   "+s.state+"   restarts "+(s.restarts??"—")).join("\n"));
+}
 let inspection=null;
 function resetInspection(){
   inspection=null;
   $("signals").hidden=true;
   $("signalStatus").textContent="";
-  for(const id of ["signalsSummary","containersTable","timelineTable","signalReceipt"])$(id).replaceChildren();
+  for(const id of ["stateHistory","signalsSummary","containersTable","timelineTable","signalReceipt"])$(id).replaceChildren();
 }
 action("inspectPod",async()=>{
   resetInspection();
@@ -334,6 +380,7 @@ action("inspectPod",async()=>{
       add(tr,"td",c.state,alert.includes(c.state)?"CONTRADICTED":"");
       add(tr,"td",c.previous||"—",c.previous==="OOMKilled"?"NOT_VERIFIABLE":"");
       add(tr,"td",c.restarts??"—");
+      showHistory(c);
     }
     for(const e of data.timeline){
       const tr=add($("timelineTable"),"tr","");
@@ -527,6 +574,7 @@ $("appendClaim").onclick=()=>{
   }catch(e){$("builderStatus").textContent=e.message}
 };
 function reportTarget(){
+  stopWatch();
   resetInspection();
   clearRuns();
   $("refAdd").value="";buildFields();
@@ -583,7 +631,7 @@ async function displayReport(data){
       if(["contradiction","unsupported_cause"].includes(r.category))tr.className="flag";
       add(tr,"td",r.claim_index+1);add(tr,"td",r.text);
       add(tr,"td",r.verdict,r.verdict);
-      const reason={reported_limitation:"Reported limitation · unconfirmed",cause_not_established:"Unsupported cause · no causal evidence",outside_supported_language:"Outside supported wording",
+      const reason={no_backoff_sample:"No matching sample in the last five minutes. Coverage is incomplete.",reported_limitation:"Reported limitation · unconfirmed",cause_not_established:"Unsupported cause · no causal evidence",outside_supported_language:"Outside supported wording",
                     identity_unresolved:"Resource UID unresolved",parent_not_bound:"Controller absent from selection",
         container_unresolved:"Regular container missing",metrics_disabled:"Enable Prometheus on the launcher",
         missing_uid_series:"No UID-matched series",stale_sample:"Sample over 60 seconds old",
@@ -591,7 +639,8 @@ async function displayReport(data){
         inconclusive_excerpt:"No conclusive match in bounded logs",
         source_disagreement:"Kubernetes and Prometheus counts differ. Review capture times."}[r.reason]||r.reason?.replaceAll("_"," ");
       const detail=reason||(r.observed!==undefined?"Observed "+r.observed:"Missing or incomplete observation");
-      add(tr,"td",(r.source?r.source+" · ":"")+detail+(r.sample_unix?" · "+r.sample_unix:""));
+      const recent=r.backoff_unix!=null?" · CrashLoopBackOff sampled "+new Date(r.backoff_unix*1000).toISOString():"";
+      add(tr,"td",(r.source?r.source+" · ":"")+detail+(r.sample_unix?" · "+r.sample_unix:"")+recent);
     }
     status.textContent=Object.entries(counts).map(([v,n])=>n+" "+(n>1&&v==="Reported limitation"?"reported limitations":v.toLowerCase().replaceAll("_"," "))).join(" · ");
     $("reportReceipt").textContent=JSON.stringify({...data,original_report:undefined,results:data.results.map(({text,...row})=>row)},null,2);
