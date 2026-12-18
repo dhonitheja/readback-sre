@@ -22,14 +22,36 @@ function Rail(){
  useEffect(()=>{
    function track(){
     const ids=['overview','pod','report','verifyClaim','audit']
+    const box=document.getElementById('key').getBoundingClientRect()
+    if(location.hash==='#key' && box.top<=40 && box.bottom>0){
+      set('key')
+      return
+    }
     set(ids.filter(k=>document.getElementById(k).getBoundingClientRect().top<140).at(-1)||'overview')
    }
-   track()
+   function navigate(){
+     if(location.hash==='#key'){
+       const panel=document.getElementById('key')
+       panel.scrollIntoView({block:'start'})
+       panel.focus({preventScroll:true})
+     }
+     track()
+   }
+   function repeat(event){
+     if(event.target.closest('a[href="#key"]') && location.hash==='#key')navigate()
+   }
+   navigate()
+   window.addEventListener('hashchange',navigate)
    window.addEventListener('scroll',track)
-   return ()=>window.removeEventListener('scroll',track)
+   document.addEventListener('click',repeat)
+   return ()=>{
+     window.removeEventListener('scroll',track)
+     window.removeEventListener('hashchange',navigate)
+     document.removeEventListener('click',repeat)
+   }
  },[])
  return <aside><div className="brand"><b><Icon id="pulse"/></b>Readback <em>SRE</em></div>
- <nav>{Object.entries(nav).map(([id,label])=><a key={id} href={'#'+id} onClick={()=>set(id)} className={active===id?'active':''}><Icon id={id==='verifyClaim'?'claim':id}/>{label}</a>)}</nav>
+ <nav>{Object.entries(nav).map(([id,label])=><a key={id} href={'#'+id} aria-current={active===id?'location':undefined} className={active===id?'active':''}><Icon id={id==='verifyClaim'?'claim':id}/>{label}</a>)}</nav>
  <footer><Icon id="claim"/> Local · Read only</footer></aside>
 }
 const colors=['#7255ee','#079d80','#ed526c','#df890b','#8392ab']

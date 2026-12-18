@@ -35,7 +35,8 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 </style></head><body>
 <div id="rail"></div>
 <main id="overview"><div class="eyebrow">Kubernetes / Operations</div><h1>Verification overview</h1>
-<section id="key">
+<section id="key" tabindex="-1" aria-labelledby="connectionHeading">
+<h2 id="connectionHeading">Connection</h2>
 <div class="row"><label>Local API bearer token<input id="token" type="password" autocomplete="off" placeholder="Kept in this tab only"></label>
 <button class="primary" id="connect">Load resources</button><button id="refresh">Refresh audit</button><button id="clear">Disconnect</button></div>
 <small id="discovery" role="status">Enter the token to discover Kubernetes resources.</small>
@@ -50,7 +51,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <label>Optional alias, e.g. API for “the API pod”<input id="alias" maxlength="63" autocomplete="off"></label>
 </div>
 <small id="binding">Select a pod to bind its UID.</small>
-<div class="row" style="margin:12px 0"><button id="inspectPod">Inspect pod and events</button><button id="watchPod">Sample 12 times</button><small id="signalStatus" role="status"></small></div>
+<div class="row" style="margin:12px 0"><button id="inspectPod">Inspect pod and events</button><button id="watchPod">Sample 12 times</button><a class="connectionLink" href="#key">Connection settings</a><small id="signalStatus" role="status"></small></div>
 <div id="incidentShelf"></div><div id="recovery"></div>
 <section id="signals" hidden>
 <h2>Incident evidence</h2>
