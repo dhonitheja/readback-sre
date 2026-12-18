@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
+from crash_evidence import exit_code, previous_logs, probe_warning, startup
 from incident_history import history, WINDOW
 from kubernetes_evidence import collect, event_page
 from live_evidence import _lock
@@ -72,7 +73,8 @@ def container_signals(pod, timeline):
     rows = []
     for group, field in (("containers","containerStatuses"), ("initContainers","initContainerStatuses")):
         names = [c["name"] for c in pod["spec"].get(group, [])]
-        for name in names:
+        for spec in pod["spec"].get(group, []):
+            name = spec["name"]
             if not re.fullmatch("[a-z0-9][a-z0-9-]{0,62}", name) or names.count(name) != 1:
                 raise ValueError("Invalid container identity")
             matches = [c for c in pod.get("status", {}).get(field, []) if c.get("name") == name]
@@ -100,7 +102,9 @@ def container_signals(pod, timeline):
                     previous = term["reason"]
                     timeline_entry(timeline, term.get("finishedAt"), name, "Previous termination · "+previous)
             rows.append(dict(name=name, group=group, state=label, previous=previous,
-                             restarts=number(status.get("restartCount"))))
+                             exit_code=exit_code(state["terminated"]) if mode=="terminated" and label!="unknown" else None,
+                             previous_exit=exit_code(term) if set(last)=={"terminated"} else None,
+                             startup=startup(spec), restarts=number(status.get("restartCount"))))
     return rows
 
 
@@ -157,7 +161,7 @@ def correlate(data, page):
                 if obj.get("fieldPath") == "spec."+c["group"]+"{"+c["name"]+"}":
                     binding = dict(container=c["name"], group=c["group"])
                     break
-        events.append(dict(**binding, utc=stamp, target=obj["kind"]+"/"+obj["name"], source="event",
+        events.append(dict(**binding, **probe_warning(event), utc=stamp, target=obj["kind"]+"/"+obj["name"], source="event",
                            signal=reason if reason in REASONS else "Other",
                            warning=event.get("type") == "Warning",
                            count=number(series.get("count", event.get("count"))) or 1))
@@ -169,10 +173,13 @@ def correlate(data, page):
 
 def inspect_incident(doc):
     config = [os.getenv("READBACK_LIVE_"+key) for key in ("KUBECTL","CONTEXT","NAMESPACE","KUBECONFIG")]
-    if not isinstance(doc, dict) or set(doc) != {"resource"}:
+    if not isinstance(doc, dict) or set(doc) not in ({"resource"},{"resource","previous_logs"}):
         raise ValueError()
     ref = identity(doc["resource"])
     if ref["kind"] != "Pod" or "uid" not in ref or ref["namespace"] != config[2]:
+        raise ValueError()
+    if "previous_logs" in doc and (not isinstance(doc["previous_logs"],str) or
+            not re.fullmatch("[a-z0-9][a-z0-9-]{0,62}",doc["previous_logs"])):
         raise ValueError()
     if not all(config) or not _lock.acquire(blocking=False):
         raise RuntimeError("Collector unavailable")
@@ -183,6 +190,12 @@ def inspect_incident(doc):
             correlate(data, event_page(*config))
         except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, KeyError):
             data["events"] = "unavailable"
+        if "previous_logs" in doc:
+            name = doc["previous_logs"]
+            row = next((c for c in data["containers"] if c["group"]=="containers" and c["name"]==name),None)
+            if not row:
+                raise ValueError()
+            row["log_check"] = previous_logs(config, ref, name, resolve(items,ref))
         finished = time.time()
         if not 0 <= resource_end-started <= finished-started <= 60:
             raise RuntimeError("Capture expired")

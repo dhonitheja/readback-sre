@@ -8,3 +8,7 @@
 !dashboard.css
 !requirements-test.txt
 !Dockerfile.test
+!console-ui/
+console-ui/**
+!console-ui/dashboard.js
+!console-ui/dashboard.css

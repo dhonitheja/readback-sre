@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "scripts": {
+    "build": "esbuild dashboard.jsx --bundle --minify --legal-comments=inline --outfile=dashboard.js"
+  }
+}

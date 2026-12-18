@@ -1,0 +1,72 @@
+:root{--ink:#19213d;--sub:#576681;--line:#e1e6f0;--accent:#6145de;--rail:218px;scroll-padding-top:24px}
+body{color-scheme:light;background:#f4f6fc;color:var(--ink);font:14px/1.55 "Segoe UI",system-ui,sans-serif;padding-left:var(--rail)}
+main{width:min(1320px,94%);padding:32px 0 80px}
+aside{position:fixed;inset:0 auto 0 0;width:var(--rail);background:radial-gradient(ellipse at bottom left,#282350,transparent 52%),#11172f;color:white;padding:28px 16px;display:flex;flex-direction:column;z-index:3}
+.brand,nav a,footer,.chartTitle,.metrics>div,.legend,.mix,.axis,.logrow{display:flex;align-items:center;gap:10px}
+.brand{font-weight:750;letter-spacing:-.8px;font-size:20px;margin:0 4px 48px}
+.brand b,.metrics span{display:grid;place-items:center;height:36px;width:36px;border-radius:11px;background:#a4f6d7;color:#14243c}
+.brand em{font:700 10px system-ui;color:#c8bfff;background:#342f59;padding:3px 6px;border-radius:5px;letter-spacing:1px}
+nav a,footer{font-weight:550;color:#bac3df;padding:13px;border-radius:10px;text-decoration:none;margin-bottom:6px}
+nav a:hover{background:#252e4b;color:white}
+nav a.active{background:#6548e8;color:white}
+footer{margin-top:auto;color:#8ee5ce;font-size:13px}
+h1{font-size:30px;letter-spacing:-1.2px;margin:3px 0 22px}
+h2,.chartTitle{font-size:17px;font-weight:700;letter-spacing:-.4px}
+.eyebrow{font-size:11px;text-transform:uppercase;font-weight:750;color:var(--accent);letter-spacing:1.8px}
+section,article,.metrics>div{border-radius:16px;background:white;border:1px solid var(--line);box-shadow:0 3px 7px #1c295404;padding:22px;min-width:0}
+small,p,label,th,.legend,.metrics,.axis,.facts{color:var(--sub)}
+label,th{font-weight:600;font-size:13px}
+#key{padding:15px 20px}
+#key .row{align-items:flex-end}
+#key small{display:inline-block;margin-right:18px;font-size:12px}
+button,select,input,textarea{background:#fafbfe;color:var(--ink);border:1px solid #d7deeb;padding:10px 13px;border-radius:9px;min-height:42px}
+button{background:white;font-size:13px;box-shadow:0 2px 3px #20305508}
+button:hover{border-color:var(--accent);color:var(--accent)}
+.primary,#inspectPod{background:var(--accent);color:white;border:1px solid transparent;box-shadow:0 3px 6px #6242e226}
+.primary:hover,#inspectPod:hover{background:#4831b9;color:white}
+:focus-visible{outline:3px solid #9a89ff;outline-offset:2px}
+.metrics,.charts,.facts{display:grid;gap:16px;margin:18px 0;grid-template-columns:repeat(4,minmax(0,1fr))}
+.metrics>div{padding:18px;gap:14px;border-top:3px solid var(--tone);font-weight:550;font-size:13px}
+.metrics span{width:42px;height:42px;background:color-mix(in srgb,var(--tone) 12%,white);color:var(--tone);flex:none}
+.metrics strong,.ring strong{display:block;font-size:27px;color:var(--ink);letter-spacing:-1px;line-height:1.25}
+.charts{grid-template-columns:1.65fr 1fr}
+.chartTitle select,.chartTitle span{margin:0 0 0 auto;width:auto;font-size:12px;padding:6px 10px;min-height:32px}
+.bars{height:116px;margin:20px 0 8px;display:flex;align-items:stretch;justify-content:space-around;gap:4px;background:repeating-linear-gradient(#edf0f7 0 1px,transparent 1px 25%);border-bottom:1px solid var(--line)}
+.bars>div{position:relative;display:flex;flex-direction:column-reverse;flex:1}
+.bars>div>div:last-of-type{border-radius:4px 4px 0 0}
+.bars span{display:none;position:absolute;bottom:60%;left:50%;transform:translateX(-50%);background:#18203e;color:white;padding:10px 14px;border-radius:9px;z-index:2;font-size:12px;white-space:nowrap}
+.bars>div:is(:hover,:focus) span{display:block}
+.axis,.mix{justify-content:space-between;font-size:11px}
+.mix{margin-top:22px;gap:20px}
+.mix>div:last-child{flex:1}
+.ring{width:43%;max-width:146px;position:relative;display:grid;place-items:center}
+.ring svg{width:100%;transform:rotate(-90deg);stroke-width:15;fill:none}
+.ring strong{position:absolute}
+.legend{font-size:12px;line-height:2.5;gap:7px}
+.legend b{width:9px;height:9px;border-radius:3px}
+.legend strong{margin-left:auto;color:var(--ink)}
+.empty{padding:44px 0;text-align:center}
+#stats{display:none}
+#signals{padding:0;margin:20px 0;border:none;box-shadow:none}
+#signalsSummary{padding:16px;background:#f5f7fc;border-radius:12px;margin-bottom:16px}
+#signalsSummary p:last-child{margin:0}
+.diag{margin:12px 0;border-left:4px solid #079d80}
+.diag.risk{border-color:#ed526c}
+.diag span{background:#edf1fb;border-radius:8px;overflow-wrap:anywhere}
+.risk span{color:#b12444;background:#ffe6ee}
+.facts{font-size:12px}
+.facts strong{display:block;color:var(--ink);font-size:18px}
+.logrow{margin-top:12px;flex-wrap:wrap}
+summary{color:#5137c9}
+details{padding:10px 0;border-bottom:1px solid var(--line)}
+td,th,#pair{border-color:var(--line)}
+th{background:#f5f7fc}
+td{overflow-wrap:anywhere}
+table{min-width:550px}
+pre{background:#131b34;color:#e3eaff}
+textarea{font-family:Consolas,monospace}
+.VERIFIED{color:#00765d}.CONTRADICTED{color:#b92143}.NOT_VERIFIABLE,.INSUFFICIENT_TELEMETRY,.UNSUPPORTED,.LITERAL_PRESENT{color:#955400}
+#claims .flag{background:#fff3f6;border-color:#ed526c}
+@media(max-width:1180px){:root{--rail:190px}.metrics>div{padding:12px;gap:9px}.metrics span{width:32px;height:32px}.charts{grid-template-columns:1.3fr 1fr}.brand{font-size:17px;gap:5px}.mix{gap:9px}}
+@media(max-width:960px){body{padding:0}aside{position:static;width:100%;padding:16px}.brand{margin:0 0 12px}nav{display:flex;overflow:auto}nav a{white-space:nowrap;padding:9px;font-size:12px;margin:0}footer{position:absolute;top:12px;right:10px}.charts,.grid{grid-template-columns:1fr}.mix{justify-content:center;gap:30px}.mix>div:last-child{max-width:220px}.metrics,.facts{grid-template-columns:1fr 1fr;gap:10px}}
+@media(max-width:570px){main{padding:18px 0;width:94%}section,article,#key{padding:14px}.metrics>div{align-items:flex-start;flex-direction:column;font-size:12px}.metrics span{height:26px;width:26px}.row label{flex-basis:100%;min-width:0}.row{gap:8px}.chartTitle{font-size:15px;flex-wrap:wrap}.mix{gap:10px}.axis{font-size:10px}h1{font-size:26px}button{padding:9px}.bars{gap:2px}.bars>div:nth-child(-n+6) span{transform:none}.bars>div:nth-last-child(-n+6) span{transform:translateX(-100%)}}

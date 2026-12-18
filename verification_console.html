@@ -31,18 +31,19 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 #pair th:first-child{width:26%}
 #claims .flag{border-left:3px solid #ff9292;background:#281f2a}
 @media(max-width:760px){.grid{grid-template-columns:1fr}#stats{grid-template-columns:1fr 1fr;gap:8px}section,.stat{padding:14px}}
+/* dashboard styles */
 </style></head><body>
-<header><i>✓</i> Readback SRE <span><small>LOCAL &nbsp; / &nbsp; READ ONLY</small></span></header>
-<main><h1>Verification console</h1>
-<section>
+<div id="rail"></div>
+<main id="overview"><div class="eyebrow">Kubernetes / Operations</div><h1>Verification overview</h1>
+<section id="key">
 <div class="row"><label>Local API bearer token<input id="token" type="password" autocomplete="off" placeholder="Kept in this tab only"></label>
 <button class="primary" id="connect">Load resources</button><button id="refresh">Refresh audit</button><button id="clear">Disconnect</button></div>
 <small id="discovery" role="status">Enter the token to discover Kubernetes resources.</small>
 <small id="status" role="status">Audit history has not been loaded.</small>
 </section>
 <div id="stats"></div>
-<section id="incident">
-<h2>Verify an incident report</h2>
+<div id="analytics"></div><section id="incident">
+<h2 id="pod">Verify an incident report</h2>
 <p>Check pod state, direct controllers, Prometheus samples and log indicators. Choose a primary pod, then paste a report or add statements below. Up to six distinct metric and log reads per report.</p>
 <div class="row">
 <label>Primary pod<select id="subject"><option value="">Load resources first</option></select></label>
@@ -52,7 +53,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <div class="row" style="margin:12px 0"><button id="inspectPod">Inspect pod and events</button><button id="watchPod">Sample 12 times</button><small id="signalStatus" role="status"></small></div>
 <section id="signals" hidden>
 <h2>Incident evidence</h2>
-<div id="signalsSummary" style="overflow-wrap:anywhere"></div>
+<div id="diagnostics"></div><div id="signalsSummary" style="overflow-wrap:anywhere"></div>
 <div class="scroll"><table><thead><tr><th>Container</th><th>Current state</th><th>Last termination</th><th>Restarts</th></tr></thead><tbody id="containersTable"></tbody></table></div>
 <p>Missing details appear as —. Replica differences can occur during a rollout. A previous termination does not establish the cause of a current failure.</p>
 <h2>Last five minutes</h2>
@@ -130,7 +131,7 @@ The pod deployment has 1 available replica.</pre></details>
 <div class="row"><button id="exportRuns">Download comparison JSON</button><button id="forgetRuns">Clear comparison</button></div>
 <small>Kept in this tab only. Downloads include resource identifiers, drafts, corrected reports, evidence references and available audit receipts.</small>
 </section>
-<div class="grid"><section><h2>Verify a claim</h2>
+<div class="grid" id="verifyClaim"><section><h2>Verify a claim</h2>
 <label>Claim type<select id="source">
 <option value="phase">Pod phase</option><option value="pod_restart_count">Pod restart count</option>
 <option value="controller_parent">Controller ownership</option><option value="metric">Prometheus sample</option>
@@ -149,10 +150,10 @@ The pod deployment has 1 available replica.</pre></details>
 <p>Review the guided claim before sharing it with an MCP client. The prompt includes resource identifiers. Nothing is sent automatically.</p>
 <details><summary>Preview MCP prompt</summary><pre id="prompt"></pre></details>
 </section></div>
-<section><div class="row"><h2>Audit history</h2><label><input type="search" id="filter" aria-label="Filter audit records" placeholder="Search latest 100 by verdict, source, ID or hash"></label></div>
+<section id="audit"><div class="row"><h2>Audit history</h2><label><input type="search" id="filter" aria-label="Filter audit records" placeholder="Search latest 100 by verdict, source, ID or hash"></label></div>
 <div class="scroll"><table><thead><tr><th>Time</th><th>Source</th><th>Verdicts</th><th>Latency</th><th>Record</th></tr></thead><tbody id="records"></tbody></table></div>
 <small>Expand a record to inspect hashes. Chain checks cannot detect a complete rewrite or truncation.</small></section>
-</main><script>
+</main><script>/* dashboard bundle */</script><script>
 "use strict";
 const $=id=>document.getElementById(id);
 let browserToken="";
@@ -291,6 +292,7 @@ function render(){
   if(!table.children.length) add(add(table,"tr",""),"td","No matching records").colSpan=5;
 }
 function stats(data){
+  window.updateAnalytics?.(data);
   records=data?.records||[];render();
   $("stats").replaceChildren();
   for(const [label,key] of [["Requests",""],["Verified","VERIFIED"],["Contradicted","CONTRADICTED"],["Insufficient telemetry","INSUFFICIENT_TELEMETRY"]]){
@@ -311,7 +313,9 @@ function clearSession(){
   reportOptions();mode(false);fields();stats(null);$("status").textContent="Audit not loaded.";$("discovery").textContent="Resources not loaded.";
 }
 function action(id,fn){
-  $(id).onclick=async()=>{
+  $(id).onclick=()=>runAction(id,fn);
+}
+async function runAction(id,fn){
     if(busy)return;
     if(id!=="inspectPod")stopWatch();
     busy=true;
@@ -319,7 +323,6 @@ function action(id,fn){
     controls.forEach(c=>c.disabled=true);
     try{await fn()}catch(e){$("message").textContent=e.message}
     finally{controls.forEach(c=>c.disabled=false);busy=false}
-  };
 }
 let watchTimer=null, remaining=0;
 function stopWatch(){
@@ -365,12 +368,15 @@ function showHistory(c){
 }
 let inspection=null;
 function resetInspection(){
+  window.updateDiagnostics?.(null);
   inspection=null;
   $("signals").hidden=true;
   $("signalStatus").textContent="";
   for(const id of ["stateHistory","signalsSummary","containersTable","timelineTable","signalReceipt"])$(id).replaceChildren();
 }
-action("inspectPod",async()=>{
+window.readPrevious=name=>runAction("previous",()=>inspectPod(name));
+action("inspectPod",()=>inspectPod());
+async function inspectPod(previous_logs){
   resetInspection();
   const resource=selected("subject")?.resource;
   const status=$("signalStatus");
@@ -378,7 +384,7 @@ action("inspectPod",async()=>{
   status.textContent="Reading Kubernetes status and events…";
   try{
     // Preserve the server's numeric types for Python's canonical evidence hash.
-    const raw=await request("/v1/inspect/live",JSON.stringify({resource}),true);
+    const raw=await request("/v1/inspect/live",JSON.stringify({resource,previous_logs}),true);
     const data=JSON.parse(raw);
     const box=$("signalsSummary"),rep=data.replicas;
     const alert=["CrashLoopBackOff","ImagePullBackOff","ErrImagePull","OOMKilled","Error"];
@@ -397,7 +403,7 @@ action("inspectPod",async()=>{
     for(const e of data.timeline){
       const tr=add($("timelineTable"),"tr","");
       add(tr,"td",e.utc);add(tr,"td",e.source);add(tr,"td",e.target);
-      add(tr,"td",e.signal+(e.count>1?" × "+e.count:""),e.warning?"NOT_VERIFIABLE":"");
+      add(tr,"td",(e.probe_failed?e.probe_failed+" probe failed":e.signal)+(e.count>1?" × "+e.count:""),e.warning?"NOT_VERIFIABLE":"");
     }
     if(!data.timeline.length)add(add($("timelineTable"),"tr",""),"td","No timestamped evidence available.").colSpan=4;
     const coverage={available:"Events read",partial:"Partial event coverage",unavailable:"Events unavailable. Check reader permissions and capture limits."};
@@ -405,11 +411,12 @@ action("inspectPod",async()=>{
     $("signalReceipt").textContent=[data.scope,"Captured "+new Date(data.capture.started_unix*1000).toISOString(),
       "Evidence SHA-256 "+data.results[0].evidence_input_sha256,
       data.audit?"Audit "+data.audit.id+" · "+data.audit.sha256:"Audit disabled"].join("\n");
+    window.updateDiagnostics?.(data);
     inspection=raw;
     $("signals").hidden=false;
     await refresh();
   }catch(e){status.textContent=e.message}
-});
+}
 $("downloadSignals").onclick=()=>{
   if(inspection)downloadFile(inspection,"readback-incident.json","application/json");
 };
@@ -697,7 +704,7 @@ action("connect",async()=>{
   try{
     const data=await request("/v1/resources");
     inventory=data.resources;fields();reportOptions();
-    $("discovery").textContent=data.namespace+" · "+inventory.length+" resources · "+new Date(data.finished_unix*1000).toLocaleString();
+    $("discovery").textContent=data.namespace+" · "+inventory.length+(inventory.length===1?" resource · ":" resources · ")+new Date(data.finished_unix*1000).toLocaleString();
   }catch(e){$("discovery").textContent=e.message;return}
   await refresh();
 });

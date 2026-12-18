@@ -18,9 +18,17 @@ kubectl --context kind-readback-sre -n readback-test port-forward svc/readback-p
 
 Open [the console](http://127.0.0.1:8767/console), paste the token, clear your clipboard and select **Load resources**. Choose a pod, verify its expected phase, then try a conflicting phase and inspect the two receipts. Refresh resources after a rollout. The standalone metric form requires an original sample timestamp in Unix seconds. Its label match does not bind a Kubernetes UID. Log checks cover only a bounded excerpt.
 
+## Dashboard and crash investigation
+
+The React overview shows the latest 12, 24 or 48 audited requests in chronological order. Each bar counts individual outcomes. A report can contain multiple claims. The ring covers all journal records, including observations under Other outcomes. The console runs offline with the committed JS bundle and CSS. To rebuild after editing JSX, run `npm ci` then `npm run build` inside `console-ui` and restart the Python server.
+
+Select **Investigation**, choose a pod and press **Inspect pod and events**. Review current and previous exits separately. A matching nonzero shell exit and previous Error can suggest an intentional exit. OOMKilled is taken from the termination reason. Retained Unhealthy warnings with recognized probe prefixes appear on the timeline. Missing events cannot rule out a probe failure.
+
+Choose **Check previous logs** on a regular container to stop sampling and collect a fresh inspection. This checks at most 200 lines and 64 KiB for timeout, error, OOM and connection refused indicators. The collector compares the pod UID, restart count and instance identifiers across the read. It discards inconclusive excerpts on identity changes, empty output or the byte limit. Logs, probe messages and command strings stay out of the response. No external model request is made. Matches alone cannot establish a cause.
+
 ## Inspect Kubernetes incidents
 
-Apply the updated reader role once with `kubectl --context kind-readback-sre apply -f deploy/readback-reader.yaml`. This grants the reader permission to list core Events in readback-test. Select a primary pod and click **Inspect pod and events**. No model keys or Prometheus connection are required. The authenticated POST endpoint `/v1/inspect/live` takes only a resource object with namespace, kind Pod, name and UID from discovery.
+Apply the updated reader role once with `kubectl --context kind-readback-sre apply -f deploy/readback-reader.yaml`. This grants the reader permission to list core Events in readback-test. Select a primary pod and click **Inspect pod and events**. No model keys or Prometheus connection are required. The authenticated POST endpoint `/v1/inspect/live` takes a resource object with namespace, kind Pod, name and UID from discovery. The optional top-level `previous_logs` field selects one regular container by name.
 
 - Inspect regular and init containers for current waiting reasons including CrashLoopBackOff and ImagePullBackOff. Current and previous OOMKilled terminations are distinct. Ready comes from the Pod condition. Unknown readiness stays unknown.
 - Follow controller references by UID from Pod through ReplicaSet to Deployment. Compare desired, actual, ready and available replicas only when the controller observed the current generation. A mismatch may reflect a rollout.

@@ -33,3 +33,8 @@ def history():
         db.close()
 
 HTML = Path(__file__).with_name("verification_console.html").read_text(encoding="utf-8")
+
+# Serve the production build under the console's existing restrictive CSP.
+_ui = Path(__file__).with_name("console-ui")
+HTML = HTML.replace("/* dashboard styles */", (_ui/"dashboard.css").read_text(encoding="utf-8"))
+HTML = HTML.replace("/* dashboard bundle */", (_ui/"dashboard.js").read_text(encoding="utf-8"))
