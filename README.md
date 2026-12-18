@@ -18,6 +18,23 @@ kubectl --context kind-readback-sre -n readback-test port-forward svc/readback-p
 
 Open [the console](http://127.0.0.1:8767/console), paste the token, clear your clipboard and select **Load resources**. Choose a pod, verify its expected phase, then try a conflicting phase and inspect the two receipts. Refresh resources after a rollout. The standalone metric form requires an original sample timestamp in Unix seconds. Its label match does not bind a Kubernetes UID. Log checks cover only a bounded excerpt.
 
+## Generate and independently check an AI draft
+
+Start the local console with the provider you want. The following example uses OpenAI.
+
+```powershell
+.\deploy\start-console.ps1 -PythonPath $python -OpenConsole -Prometheus -AIReports -Provider openai
+```
+
+Use `-Provider claude` for Claude or omit `-Provider` to enable both. Use the same `-AuditPath` as before to retain your journal. The server prompts privately for missing keys. Model and key environment variables are the same as the paired checks below. Without `-AIReports`, provider requests are disabled even if keys are set.
+
+1. Select a primary pod. Expand **Generate and verify an AI report** and select an enabled provider and regular container.
+2. **Preview provider request** reads the pod phase, restart count, latest UID-matched restart metric and a five-minute timeout indicator locally. The JSON preview includes the exact request body. The prompt calls the container `app`. It omits real identifiers, log lines and your manual report. Review the values for sensitivity.
+3. **Approve one paid request and verify** sends one request to the selected provider. The preview expires in 60 seconds and is consumed before the network call. A timeout may still be billed. There are no automatic retries.
+4. Compare the original draft with the corrected findings, claim verdicts and audit receipt. The verifier makes fresh reads for supported claims. A discrepancy can reflect changing state. Unknown wording and root-cause assertions require review. The operator controls the pod, container, metric and log window. Generated text cannot change them or execute actions.
+
+The authenticated JSON endpoints are `POST /v1/ai/preview` with `provider`, a UID-bound pod `resource` and `container`, followed by `POST /v1/ai/generate` with the returned `preview_id` and boolean `approve: true`. Only the newest preview per bearer credential is usable. The audit journal records verdicts and hashes without storing draft text. The download contains the corrected report. This feature is limited to one selected pod and container per draft. Manual verification still supports multiple pods.
+
 ## Verify an incident report
 
 In the console, load resources, select **Primary pod**, and paste text into **Verify an incident report**. Choose **Use example** for a local demo. An optional alias such as `API` explicitly maps “the API pod” to that selection. Readback never guesses a pod by substring. Check the displayed UID before submitting. The download contains the corrected findings, scope, capture time when available, and audit receipt when configured.

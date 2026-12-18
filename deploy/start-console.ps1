@@ -3,12 +3,19 @@ param(
     [string]$AuditPath = "$env:LOCALAPPDATA\Readback-SRE\verification.sqlite3",
     [switch]$Prometheus,
     [switch]$OpenConsole,
+    [switch]$AIReports,
     [switch]$CheckMcp,
     [switch]$CheckProviders,
     [ValidateSet("openai", "claude")][string]$Provider
 )
 $ErrorActionPreference = "Stop"
-if ($Provider -and -not $CheckProviders) { throw "Use -Provider with -CheckProviders." }
+if ($AIReports -and ($CheckProviders -or $CheckMcp)) { throw "Start AI reports separately from test checks." }
+if ($Provider -and -not ($CheckProviders -or $AIReports)) { throw "Use -Provider with -CheckProviders or -AIReports." }
+$consoleArgs = @()
+if ($AIReports) {
+    $selection = if ($Provider) { $Provider.ToLowerInvariant() } else { "both" }
+    $consoleArgs = @("--ai-reports", $selection)
+}
 if ($CheckMcp -and $CheckProviders) { throw "Choose either -CheckMcp or -CheckProviders." }
 $pythonExe = (Get-Command $PythonPath -CommandType Application).Source
 $kubectlExe = (Get-Command kubectl -CommandType Application).Source
@@ -49,13 +56,13 @@ try {
     }
     if ($OpenConsole) {
         Write-Host "Opening a new signed-in browser tab. Keep this terminal running."
-        & $pythonExe (Join-Path $PSScriptRoot '..\verification_api.py') --open-console
+        & $pythonExe (Join-Path $PSScriptRoot '..\verification_api.py') --open-console @consoleArgs
         if ($LASTEXITCODE -ne 0) { throw "Console startup failed." }
         return
     }
     Set-Clipboard -Value $settings.READBACK_API_TOKEN
     Write-Host "Open http://127.0.0.1:8767/console and paste the temporary token from your clipboard. Clear the clipboard after pasting."
-    & $pythonExe (Join-Path $PSScriptRoot '..\verification_api.py')
+    & $pythonExe (Join-Path $PSScriptRoot '..\verification_api.py') @consoleArgs
     if ($LASTEXITCODE -ne 0) { throw "Readback server stopped with exit code $LASTEXITCODE" }
 } finally {
     foreach ($key in $previous.Keys) {

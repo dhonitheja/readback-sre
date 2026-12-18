@@ -1,5 +1,6 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
+from ai_incident_reports import reports, ProviderSetupError
 from live_report_verifier import verify_report
 from verification_console import HTML, history
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
@@ -108,6 +109,8 @@ async def audit_history(request: Request):
     except (OSError,sqlite3.Error,ValueError,RuntimeError,KeyError,TypeError):
         raise HTTPException(503,"Audit unavailable or integrity check failed") from None
 
+@app.post("/v1/ai/preview")
+@app.post("/v1/ai/generate")
 @app.post("/v1/verify/live/report")
 @app.post("/v1/verify/live/logs")
 @app.post("/v1/verify/live/metric")
@@ -127,6 +130,14 @@ async def verify(request: Request):
     try:
         request_started=time.monotonic()
         doc=loads(body)
+        if request.url.path in ("/v1/ai/preview", "/v1/ai/generate"):
+            owner = hashlib.sha256(request.headers["authorization"].encode()).digest()
+            operation = reports.preview if request.url.path.endswith("/preview") else reports.generate
+            try:
+                data = await run_in_threadpool(operation, doc, owner)
+                return JSONResponse(data, headers={"Cache-Control":"no-store"})
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                raise HTTPException(503, "AI report evidence unavailable") from None
         if request.url.path == "/v1/verify/live/report":
             if not isinstance(doc, dict) or not isinstance(doc.get("resource"), dict) or doc["resource"].get("namespace") != os.environ.get("READBACK_LIVE_NAMESPACE"):
                 raise ValueError()
@@ -202,6 +213,11 @@ if __name__=="__main__":
     if not os.environ.get("READBACK_API_TOKEN"):
         raise SystemExit("Set READBACK_API_TOKEN before starting the API")
     import sys
+    if "--ai-reports" in sys.argv:
+        try:
+            reports.configure(sys.argv[sys.argv.index("--ai-reports")+1])
+        except ProviderSetupError as error:
+            raise SystemExit(str(error)) from None
     if "--open-console" in sys.argv:
         import asyncio
         import webbrowser

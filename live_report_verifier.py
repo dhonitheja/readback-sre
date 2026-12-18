@@ -168,7 +168,7 @@ def read_external(row):
 def enrich(rows, state, capture):
     jobs = {}
     for row in rows:
-        if row.get("source") not in ("metrics", "logs"):
+        if "predicate" not in row or row.get("source") not in ("metrics", "logs"):
             continue
         pod = row["resource"]["name"]
         row["verdict"] = MISSING
@@ -247,9 +247,22 @@ def corrected(rows, primary):
     return "\n".join(lines)
 
 
-def verify_report(doc):
+def verify_report(doc, *, agent_container=None):
     refs, subjects = bindings(doc)
     rows = extract(doc["report"], refs, subjects)
+    if agent_container is not None:
+        # Model text cannot expand the operator's selection or choose a query/window.
+        for row in rows:
+            if "container" not in row:
+                continue
+            allowed = (row["container"] == "app" and (
+                (row["source"] == "logs" and row["predicate"] == "timeout" and row["since_seconds"] == 300)
+                or (row["source"] == "metrics" and row["predicate"] == RESTARTS and row["timestamp"] is None)))
+            if allowed:
+                row["container"] = agent_container
+            else:
+                row.pop("predicate")
+                row.update(verdict="NOT_VERIFIABLE", reason="outside_approved_scope")
     supported = [row for row in rows if "predicate" in row]
     result = {"scope": SCOPE, "resource": doc["resource"], "results": rows}
     if supported:
