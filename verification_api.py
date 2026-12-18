@@ -1,5 +1,6 @@
 """Loopback-only verification API. Accepts restricted evidence, never raw captures."""
 import hashlib
+from incident_signals import inspect_incident
 from ai_incident_reports import reports, ProviderSetupError
 from live_report_verifier import verify_report
 from verification_console import HTML, history
@@ -109,6 +110,7 @@ async def audit_history(request: Request):
     except (OSError,sqlite3.Error,ValueError,RuntimeError,KeyError,TypeError):
         raise HTTPException(503,"Audit unavailable or integrity check failed") from None
 
+@app.post("/v1/inspect/live")
 @app.post("/v1/ai/preview")
 @app.post("/v1/ai/generate")
 @app.post("/v1/verify/live/report")
@@ -130,6 +132,16 @@ async def verify(request: Request):
     try:
         request_started=time.monotonic()
         doc=loads(body)
+        if request.url.path == "/v1/inspect/live":
+            if request.url.query:
+                raise ValueError()
+            try:
+                data = await run_in_threadpool(inspect_incident, doc)
+                data = await run_in_threadpool(record_result, request.url.path, [doc], data,
+                                               time.monotonic()-request_started)
+                return JSONResponse(data, headers={"Cache-Control":"no-store"})
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                raise HTTPException(503, "Incident evidence or audit unavailable") from None
         if request.url.path in ("/v1/ai/preview", "/v1/ai/generate"):
             owner = hashlib.sha256(request.headers["authorization"].encode()).digest()
             operation = reports.preview if request.url.path.endswith("/preview") else reports.generate

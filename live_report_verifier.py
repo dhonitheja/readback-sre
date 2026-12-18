@@ -86,6 +86,12 @@ def parse_predicate(text, ref, refs):
         return dict(source="ownership", predicate="controller_parent", expected=parent)
     if ref["kind"] != "Pod":
         return None
+    if text in ("is ready", "is not ready"):
+        return dict(source="status", predicate="ready", expected="True" if text == "is ready" else "False")
+    available = re.fullmatch(r"deployment has " + COUNT + r" available replicas?", text)
+    if available:
+        count = NUMBERS[available[1]] if available[1] in NUMBERS else int(available[1])
+        return dict(source="status", predicate="available_replicas", expected=count)
     parsed = assertion(text)
     if parsed:
         return dict(source="kubernetes", predicate=parsed[0], expected=parsed[1])
@@ -93,6 +99,11 @@ def parse_predicate(text, ref, refs):
     if not container:
         return None
     name, tail = container.groups()
+    for reason in ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull"):
+        if tail == "is in " + reason.lower():
+            return dict(source="status", predicate="state", expected=reason, container=name)
+    if tail == "last terminated with oomkilled":
+        return dict(source="status", predicate="previous", expected="OOMKilled", container=name)
     log = re.fullmatch(r"logs? (?:contain|contains|show|shows) (error|timeout|oom|connection refused|connection_refused) in (?:the )?last ([1-9][0-9]{0,3}) (seconds?|minutes?)", tail)
     if log:
         window = int(log[2]) * (60 if log[3].startswith("minute") else 1)
@@ -250,7 +261,12 @@ def corrected(rows, primary):
         elif row["source"] == "metrics":
             fact = f"Prometheus {row['predicate']} at {row['sample_unix']}: {row['observed']} {row['unit']}"
         else:
-            field = {"phase":"Observed phase", "pod_restart_count":"Regular-container restart count",
+            if "deployment" in row:
+                dep = row["deployment"]
+                label += f" / Deployment {dep['name']} (UID {dep['uid']})"
+            field = {"ready":"Ready condition", "available_replicas":"Available replicas",
+                     "state":"Current container state", "previous":"Previous termination",
+                     "phase":"Observed phase", "pod_restart_count":"Regular-container restart count",
                      "controller_parent":"Direct controller"}[row["predicate"]]
             fact = f"{field}: {row['observed']}"
         findings.setdefault((label, fact), []).append(str(row["claim_index"]+1))
@@ -285,6 +301,7 @@ def verify_report(doc, *, agent_container=None):
             if "container" not in row:
                 continue
             allowed = (row["container"] == "app" and (
+                row["source"] == "status" or
                 (row["source"] == "logs" and row["predicate"] == "timeout" and row["since_seconds"] == 300)
                 or (row["source"] == "metrics" and row["predicate"] == RESTARTS and row["timestamp"] is None)))
             if allowed:
@@ -298,13 +315,14 @@ def verify_report(doc, *, agent_container=None):
         named = [row for row in supported if row["source"] in ("kubernetes", "ownership")]
         claims = [{k: row[k] for k in ("source", "resource", "predicate", "expected")} for row in named]
         pods = [ref for ref in refs.values() if ref["kind"] == "Pod"]
-        evidence = verify_live_named(claims, include_observed=True, container_refs=pods)
+        status_rows = [row for row in supported if row["source"] == "status"]
+        evidence = verify_live_named(claims, include_observed=True, container_refs=pods, status_rows=status_rows)
         result.update(capture=evidence["capture"], projection_sha256=evidence["projection_sha256"])
         for row, checked in zip(named, evidence["results"], strict=True):
             row.update({k: v for k, v in checked.items() if k != "claim_index"})
         enrich(rows, evidence["container_state"], evidence["capture"])
         if time.time() - evidence["capture"]["started_unix"] > 60:
-            for row in named:
+            for row in named + status_rows:
                 row.update(verdict=MISSING, reason="stale_capture")
     for row in rows:
         row["category"] = {

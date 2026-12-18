@@ -18,6 +18,15 @@ kubectl --context kind-readback-sre -n readback-test port-forward svc/readback-p
 
 Open [the console](http://127.0.0.1:8767/console), paste the token, clear your clipboard and select **Load resources**. Choose a pod, verify its expected phase, then try a conflicting phase and inspect the two receipts. Refresh resources after a rollout. The standalone metric form requires an original sample timestamp in Unix seconds. Its label match does not bind a Kubernetes UID. Log checks cover only a bounded excerpt.
 
+## Inspect Kubernetes incidents
+
+Apply the updated reader role once with `kubectl --context kind-readback-sre apply -f deploy/readback-reader.yaml`. This grants the reader permission to list core Events in readback-test. Select a primary pod and click **Inspect pod and events**. No model keys or Prometheus connection are required. The authenticated POST endpoint `/v1/inspect/live` takes only a resource object with namespace, kind Pod, name and UID from discovery.
+
+- Inspect regular and init containers for current waiting reasons including CrashLoopBackOff and ImagePullBackOff. Current and previous OOMKilled terminations are distinct. Ready comes from the Pod condition. Unknown readiness stays unknown.
+- Follow controller references by UID from Pod through ReplicaSet to Deployment. Compare desired, actual, ready and available replicas only when the controller observed the current generation. A mismatch may reflect a rollout.
+- Review timestamped status transitions and event summaries in UTC. Separate list reads are non-atomic. The reader requests one namespace page of up to 500 events and retains up to 100 latest timestamped records matching the selected identities. Events can expire. Missing permissions or oversized responses leave status available. Raw messages are omitted. The download includes identifiers, the observation hash and an audit receipt when enabled.
+- **Verify report** also checks explicit sentences such as “The pod is Ready.”, “The pod container nginx is in CrashLoopBackOff.”, “The pod container nginx last terminated with OOMKilled.” and “The pod deployment has 1 available replica.” Use regular container names for manual reports. Missing status yields insufficient telemetry. These checks use a fresh resource list, independent of the timeline. Neither an event nor a termination alone establishes incident cause.
+
 ## Generate and independently check an AI draft
 
 Start the local console with the provider you want. The following example uses OpenAI.

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from benchmark_projection import assemble, checked_payload
 
-def collect(executable,context,namespace,kubeconfig,*,structured_only=False):
+def _reader(executable,context,namespace,kubeconfig):
     executable=Path(executable)
     kubeconfig=Path(kubeconfig)
     if not executable.is_absolute() or not kubeconfig.is_absolute():
@@ -24,6 +24,21 @@ def collect(executable,context,namespace,kubeconfig,*,structured_only=False):
         if len(result.stdout)>2000000:
             raise ValueError("Capture too large")
         return result.stdout.decode("utf-8")
+    return get
+
+
+def event_page(executable, context, namespace, kubeconfig):
+    from strict_json import loads
+    get = _reader(executable, context, namespace, kubeconfig)
+    page = loads(get(["get", "--raw", f"/api/v1/namespaces/{namespace}/events?limit=500"]))
+    if (not isinstance(page, dict) or page.get("kind") != "EventList"
+            or not isinstance(page.get("items"), list) or len(page["items"]) > 500):
+        raise ValueError("Invalid event page")
+    return page
+
+
+def collect(executable,context,namespace,kubeconfig,*,structured_only=False):
+    get = _reader(executable, context, namespace, kubeconfig)
     started=time.time()
     pods=None if structured_only else get(["get","pods"])
     raw=json.loads(get(["get","pods,replicasets,deployments","-o","json"]))

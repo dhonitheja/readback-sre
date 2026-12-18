@@ -49,6 +49,25 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <label>Optional alias, e.g. API for “the API pod”<input id="alias" maxlength="63" autocomplete="off"></label>
 </div>
 <small id="binding">Select a pod to bind its UID.</small>
+<div class="row" style="margin:12px 0"><button id="inspectPod">Inspect pod and events</button><small id="signalStatus" role="status"></small></div>
+<section id="signals" hidden>
+<h2>Incident evidence</h2>
+<div id="signalsSummary" style="overflow-wrap:anywhere"></div>
+<div class="scroll"><table><thead><tr><th>Container</th><th>Current state</th><th>Last termination</th><th>Restarts</th></tr></thead><tbody id="containersTable"></tbody></table></div>
+<p>Missing details appear as —. Replica differences can occur during a rollout. A previous termination does not establish the cause of a current failure.</p>
+<h2>Evidence timeline</h2>
+<small>UTC, oldest first. Repeated events appear once at the latest reported time.</small>
+<div class="scroll" style="max-height:340px"><table><thead><tr><th>Time</th><th>Source</th><th>Resource</th><th>Observation</th></tr></thead><tbody id="timelineTable"></tbody></table></div>
+<pre id="signalReceipt"></pre>
+<button id="downloadSignals">Download incident JSON</button>
+</section>
+<details><summary>Example incident claims for manual verification</summary>
+<small>Use the actual regular container name. The previous termination is separate from the current state.</small>
+<pre>The pod is Ready.
+The pod container nginx is in CrashLoopBackOff.
+The pod container nginx is in ImagePullBackOff.
+The pod container nginx last terminated with OOMKilled.
+The pod deployment has 1 available replica.</pre></details>
 <details id="aiTools">
 <summary>Generate and verify an AI report</summary>
 <p>Choose a container for the selected pod. Preview reads local evidence. Sending the preview makes one billable request, then Readback collects fresh evidence to check the draft.</p>
@@ -232,6 +251,7 @@ async function request(path,body){
   if(body){opts.method="POST";opts.headers["Content-Type"]="application/json";opts.body=body}
   const response=await fetch(path,opts);
   if(response.status===401){
+    resetInspection();
     clearRuns();
     browserToken="";
     $("token").readOnly=false;
@@ -287,6 +307,53 @@ function action(id,fn){
     finally{controls.forEach(c=>c.disabled=false);busy=false}
   };
 }
+let inspection=null;
+function resetInspection(){
+  inspection=null;
+  $("signals").hidden=true;
+  $("signalStatus").textContent="";
+  for(const id of ["signalsSummary","containersTable","timelineTable","signalReceipt"])$(id).replaceChildren();
+}
+action("inspectPod",async()=>{
+  resetInspection();
+  const resource=selected("subject")?.resource;
+  const status=$("signalStatus");
+  if(!resource){status.textContent="Select a primary pod first.";return}
+  status.textContent="Reading Kubernetes status and events…";
+  try{
+    const data=await request("/v1/inspect/live",JSON.stringify({resource}));
+    const box=$("signalsSummary"),rep=data.replicas;
+    const alert=["CrashLoopBackOff","ImagePullBackOff","ErrImagePull","OOMKilled","Error"];
+    add(box,"strong","Pod Ready · "+data.ready,data.ready==="False"?"CONTRADICTED":data.ready==="True"?"VERIFIED":"NOT_VERIFIABLE");
+    add(box,"p",data.chain.map(r=>r.kind+" / "+r.name).join(" → "));
+    add(box,"strong","Deployment replicas · "+rep.state,rep.state==="mismatch"?"CONTRADICTED":rep.state==="matched"?"VERIFIED":"NOT_VERIFIABLE");
+    if(rep.desired!==undefined)add(box,"p",["desired","actual","ready","available"].map(k=>k+" "+rep[k]).join(" · "));
+    for(const c of data.containers){
+      const tr=add($("containersTable"),"tr","");
+      add(tr,"td",c.name+(c.group==="initContainers"?" (init)":""));
+      add(tr,"td",c.state,alert.includes(c.state)?"CONTRADICTED":"");
+      add(tr,"td",c.previous||"—",c.previous==="OOMKilled"?"NOT_VERIFIABLE":"");
+      add(tr,"td",c.restarts??"—");
+    }
+    for(const e of data.timeline){
+      const tr=add($("timelineTable"),"tr","");
+      add(tr,"td",e.utc);add(tr,"td",e.source);add(tr,"td",e.target);
+      add(tr,"td",e.signal+(e.count>1?" × "+e.count:""),e.warning?"NOT_VERIFIABLE":"");
+    }
+    if(!data.timeline.length)add(add($("timelineTable"),"tr",""),"td","No timestamped evidence available.").colSpan=4;
+    const coverage={available:"Events read",partial:"Partial event coverage",unavailable:"Events unavailable. Check reader permissions and capture limits."};
+    status.textContent=coverage[data.events]+" · "+data.timeline.filter(x=>x.source==="event").length+" matched event records";
+    $("signalReceipt").textContent=[data.scope,"Captured "+new Date(data.capture.started_unix*1000).toISOString(),
+      "Evidence SHA-256 "+data.results[0].evidence_input_sha256,
+      data.audit?"Audit "+data.audit.id+" · "+data.audit.sha256:"Audit disabled"].join("\n");
+    inspection=data;
+    $("signals").hidden=false;
+    await refresh();
+  }catch(e){status.textContent=e.message}
+});
+$("downloadSignals").onclick=()=>{
+  if(inspection)downloadFile(JSON.stringify(inspection,null,2),"readback-incident.json","application/json");
+};
 const categories={
   supported:"Verified",contradiction:"Contradicted",unsupported_cause:"Unsupported cause",
   evidence_gap:"Insufficient telemetry",caveat:"Reported limitation",unclassified:"Needs review"
@@ -460,6 +527,7 @@ $("appendClaim").onclick=()=>{
   }catch(e){$("builderStatus").textContent=e.message}
 };
 function reportTarget(){
+  resetInspection();
   clearRuns();
   $("refAdd").value="";buildFields();
   resetReport();
