@@ -18,7 +18,8 @@ CHECK = {("POST", "/v1/" + name) for name in (
     "verify/live/logs", "verify/live/metric", "verify/live/named")}
 ROLES = {"viewer": READ, "analyst": READ | CHECK,
          "operator": READ | CHECK | {("POST", "/v1/incidents")},
-         "provider": READ | CHECK | {("POST", "/v1/ai/preview"), ("POST", "/v1/ai/generate")}}
+         "provider": READ | CHECK | {("POST", "/v1/ai/preview"), ("POST", "/v1/ai/generate"),
+             ("POST", "/v1/assistant/preview"), ("POST", "/v1/assistant/plan")}}
 
 
 def policy():

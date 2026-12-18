@@ -33,7 +33,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 @media(max-width:760px){.grid{grid-template-columns:1fr}#stats{grid-template-columns:1fr 1fr;gap:8px}section,.stat{padding:14px}}
 /* dashboard styles */
 </style></head><body>
-<div id="rail"></div>
+<div id="rail"></div><div id="assistant"></div>
 <main id="overview"><div class="eyebrow">Kubernetes / Operations</div><h1>Verification overview</h1>
 <section id="key" tabindex="-1" aria-labelledby="connectionHeading">
 <h2 id="connectionHeading">Connection</h2>
@@ -263,12 +263,12 @@ function mode(on){
 async function request(path,body,asText=false){
   const token=browserToken||$("token").value.trim();
   if(!token) throw Error("Enter the local bearer token.");
-  const opts={headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(path.endsWith("/generate")?210000:path.endsWith("/report")||path.endsWith("/preview")?135000:70000)};
+  const opts={headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout((path.endsWith("/generate")||path.endsWith("/plan"))?210000:path.endsWith("/report")||path.endsWith("/preview")?135000:70000)};
   if(body){opts.method="POST";opts.headers["Content-Type"]="application/json";opts.body=body}
   const response=await fetch(path,opts);
   if(response.status===401){
     stopWatch();
-    window.clearInvestigation?.();window.clearShelf?.();window.stopMonitor?.();
+    window.clearInvestigation?.();window.clearShelf?.();window.stopMonitor?.();window.resetAssistant?.();
     resetInspection();
     clearRuns();
     browserToken="";
@@ -312,7 +312,7 @@ async function refresh(){
   }catch(e){$("status").textContent="Audit unavailable. "+e.message}
 }
 function clearSession(keepBaseline=false){
-  if(keepBaseline!==true){window.clearInvestigation?.();window.clearShelf?.();window.stopMonitor?.();}
+  if(keepBaseline!==true){window.clearInvestigation?.();window.clearShelf?.();window.stopMonitor?.();window.resetAssistant?.();}
   $("report").value="";$("alias").value="";
   inventory=[];records=[];$("fields").replaceChildren();$("claim").value="";$("filter").value="";
   reportOptions();mode(false);fields();stats(null);$("status").textContent="Audit not loaded.";$("discovery").textContent="Resources not loaded.";
@@ -324,7 +324,7 @@ async function runAction(id,fn){
     if(busy)return;
     if(id!=="inspectPod")stopWatch();
     busy=true;
-    const controls=document.querySelectorAll("button,input,select,textarea");
+    const controls=[...document.querySelectorAll("button,input,select,textarea")].filter(c=>!c.disabled&&!c.closest("#assistant"));
     controls.forEach(c=>c.disabled=true);
     try{await fn()}catch(e){$("message").textContent=e.message}
     finally{controls.forEach(c=>c.disabled=false);busy=false}
@@ -795,5 +795,97 @@ async function openConsole(){
     $("discovery").textContent="Sign-in link unavailable or expired. Restart with -OpenConsole for a fresh tab.";
   }
 }
+// Only dashboard operations with explicit handlers are exposed to the assistant.
+window.assistantRequest=(kind,data)=>{
+  if(!["preview","plan"].includes(kind))throw Error("Unknown assistant request")
+  return request("/v1/assistant/"+kind,JSON.stringify(data))
+}
+window.operatorAction=async(step,pickPod)=>{
+  const kind=step.action
+  const go=id=>$(id).scrollIntoView({block:"start"})
+  if(busy)throw Error("Wait for the current dashboard check to finish.")
+  const nav=new Map([["overview","overview"],["connection","key"],["report","report"],["claim","verifyClaim"],["investigation","pod"],["history","incidentShelf"]])
+  if(nav.has(kind)){
+    const id=nav.get(kind)
+    location.hash=id
+    go(id)
+    return "Opened "+(kind==="history"?"saved investigations":kind)+"."
+  }
+  if(kind==="stop"){
+    if(!remaining)return "Sampling is already stopped."
+    stopWatch()
+    return "Sampling stopped."
+  }
+  if(kind==="timeline"){
+    if(!inspection)throw Error("Inspect a pod first.")
+    go("timelineTable")
+    return $("visibleEvents").textContent+"UTC, oldest first."
+  }
+  if(remaining)throw Error("Sampling is active. Say “stop sampling” first.")
+  if(kind==="resources"){
+    if($("report").value.trim()||advanced||runs.size||pendingDraft)throw Error("Review your current draft first. Reloading resources clears it.")
+    await $("connect").onclick()
+    return $("discovery").textContent
+  }
+  if(kind==="audit"){
+    await $("refresh").onclick()
+    go("audit")
+    return $("status").textContent+" Displaying "+records.length+" recent records."
+  }
+  if(kind==="statement"){
+    const resource=selected("subject")?.resource
+    if(!resource)throw Error("Select or inspect a pod first.")
+    if($("report").value.trim()||pendingDraft||runs.size)throw Error("Review your existing draft before checking a spoken statement.")
+    $("report").value=step.text
+    try{
+      await $("checkReport").onclick()
+      go("reportStatus")
+      return resource.name+". "+step.text+" "+$("reportStatus").textContent
+    }finally{
+      if($("report").value===step.text)$("report").value=""
+    }
+  }
+  if(kind==="check"){
+    await $("checkReport").onclick()
+    go("reportStatus")
+    return $("reportStatus").textContent
+  }
+  if(kind==="verify"){
+    if(advanced)throw Error("Use the guided claim form for voice verification.")
+    await $("verify").onclick()
+    go("verifyClaim")
+    return $("verdict").textContent||$("message").textContent||"Check the claim fields."
+  }
+  if(kind==="preview"){
+    $("aiTools").open=true
+    await $("aiPreview").onclick()
+    go("aiTools")
+    return $("aiStatus").textContent
+  }
+  if(!["inspect","logs","sample"].includes(kind))throw Error("Unsupported dashboard action.")
+  if(kind==="inspect"&&step.target){
+    const item=pickPod(inventory,step.target)
+    if(item!==selected("subject")){
+      if($("report").value.trim()||runs.size||pendingDraft||$("alias").value.trim())throw Error("Check your report before changing pods manually.")
+      $("subject").value=String(inventory.indexOf(item))
+      $("subject").onchange()
+    }
+  }
+  const item=selected("subject")
+  go("pod")
+  if(!item)throw Error("Load resources and select a pod in Investigation.")
+  if(kind==="logs"){
+    if(item.containers.length!==1)throw Error("Choose a container using Check previous logs in Incident evidence.")
+    await window.readPrevious(item.containers[0])
+  }else if(kind==="sample")await $("watchPod").onclick()
+  else await $("inspectPod").onclick()
+  if(!inspection)throw Error($("signalStatus").textContent||"Inspection unavailable.")
+  const data=JSON.parse(inspection)
+  const log=data.containers.find(c=>c.log_check)?.log_check
+  if(kind==="logs")return (log?.state||"No previous log evidence")+(log?.matches?.length?". Literal matches include "+log.matches.join(", "):"")
+  const states=data.containers.map(c=>c.name+" is "+c.state+", "+(c.restarts??"unknown")+" restarts").join(". ")
+  return (remaining?"Sampling started. ":"")+item.resource.name+". Ready "+data.ready+". "+states+". "+$("signalStatus").textContent
+}
+
 fields();stats(null);openConsole();
 </script></body></html>

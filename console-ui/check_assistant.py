@@ -1,0 +1,109 @@
+"""Offline browser test. Voice recognition, Kubernetes and provider transport are simulated."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+from fastapi.testclient import TestClient
+from playwright.sync_api import sync_playwright,expect
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from demo_replay import scenario,Observer
+from verification_api import app,TOKEN,reports
+
+
+def route(r):
+    url=urlsplit(r.request.url)
+    assert url.hostname=="127.0.0.1"
+    headers={k:v for k,v in r.request.headers.items() if k in ("authorization","content-type")}
+    res=client.request(r.request.method,url.path+("?"+url.query if url.query else ""),
+                       headers=headers,content=r.request.post_data)
+    r.fulfill(status=res.status_code,headers=dict(res.headers),body=res.content)
+
+
+def ask(text):
+    field=page.get_by_label("Assistant command")
+    field.fill(text)
+    field.press("Enter")
+
+
+with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
+    os.environ.pop("READBACK_USERS_FILE",None)
+    os.environ.pop("READBACK_WEBHOOKS_FILE",None)
+    os.environ.update({"READBACK_LIVE_"+k:"demo" for k in ("KUBECTL","CONTEXT","NAMESPACE","KUBECONFIG")})
+    os.environ.update(READBACK_AUDIT_PATH=root+"/journal",READBACK_SAVE_INCIDENTS="0")
+    items=scenario(True)
+    app.state.observer=Observer(root+"/journal","demo")
+    app.state.observer.sample(items,time.time())
+    reports.credentials={"openai":("test","demo")}
+    client=TestClient(app,base_url="http://127.0.0.1:8767")
+    browser=p.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+    reply={"choices":[{"finish_reason":"stop","message":{"content":'[{"action":"health"}]'}}]}
+    def capture(*a,**k):
+        return items,time.time(),time.time()
+    with patch("dashboard_assistant.post",return_value=reply) as post,patch("live_evidence.collect",capture),patch("incident_signals.collect",capture),patch("incident_signals.event_page",return_value={"items":[]}):
+        for width in [1440,390]:
+            page=browser.new_page(viewport={"width":width,"height":840})
+            page.set_default_timeout(4000)
+            errors=[]
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.route("**/*",route)
+            if width==1440:
+                page.add_init_script("""window.spoken=[]
+                Object.defineProperty(window, 'speechSynthesis', {value:{
+                  cancel(){},speak(reply){window.spoken.push(reply.text)}
+                }})
+                window.SpeechSynthesisUtterance=class {constructor(text){this.text=text}}
+                window.SpeechRecognition=class {
+                  start(){setTimeout(()=>this.onresult({results:[[{transcript:'Inspect checkout.'}]]}),10)}
+                  stop(){} abort(){}
+                }""")
+            else:
+                page.add_init_script("window.SpeechRecognition=window.webkitSpeechRecognition=undefined")
+            page.goto("http://127.0.0.1:8767/console")
+            page.fill("#token",TOKEN)
+            page.click("#connect")
+            expect(page.locator("#discovery")).to_contain_text("demo ·")
+            page.click(".askLaunch")
+            if width==1440:
+                page.get_by_label("Speak replies").check()
+                page.click(".askVoice button")
+            else:
+                expect(page.locator(".askVoice")).to_contain_text("Voice input unavailable")
+                ask("inspect checkout")
+            expect(page.locator(".answered").last).to_contain_text("CrashLoopBackOff")
+            ask("verify the pod is ready")
+            expect(page.locator(".answered").last).to_contain_text("contradicted")
+            if width==1440:
+                spoken=page.evaluate("window.spoken")
+                assert "CrashLoopBackOff" in spoken[0] and "contradicted" in spoken[1]
+                assert TOKEN not in str(spoken)
+            ask("show metrics")
+            expect(page.locator(".answered").last).to_contain_text("1 incident opened")
+            ask("review incident one")
+            expect(page.locator("dialog")).to_contain_text("Critical at detection")
+            page.keyboard.press("Escape")
+            ask("delete pod")
+            expect(page.locator(".answered").last).to_contain_text("did not run")
+            page.select_option(".askControls select","openai")
+            ask("which deployments are unhealthy?")
+            expect(page.locator(".askChoice")).to_contain_text("One paid request")
+            post.assert_not_called()
+            page.click(".askChoice .primary")
+            expect(page.locator(".askChoice")).to_contain_text("Review proposed actions")
+            post.assert_called_once()
+            post.reset_mock()
+            page.click(".askChoice .primary")
+            expect(page.locator(".answered").last).to_contain_text("0 of 1 deployment healthy")
+            assert page.evaluate("document.documentElement.scrollWidth")<=width
+            page.click('[aria-label="Minimize assistant"]')
+            page.click("#clear")
+            page.click(".askLaunch")
+            expect(page.locator(".answered")).to_have_count(0)
+            assert not errors,errors
+            page.close()
+    browser.close()

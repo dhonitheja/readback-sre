@@ -164,3 +164,33 @@ textarea{font-family:Consolas,monospace}
 .changeLog time,.changeLog small{display:block;font-size:12px;color:var(--sub)}
 .changeLog b,.changeLog span{display:block}
 .changeLog details{margin:4px 0 0;font-size:13px}
+.assistantShell{position:fixed;right:24px;bottom:22px;z-index:9;max-width:calc(100vw - 24px)}
+.assistantShell .askLaunch,.askHeader,.askVoice,.askVoice button,.askControls form,.askControls label{display:flex;gap:9px;align-items:center}
+.assistantShell .askLaunch{background:linear-gradient(115deg,#392696,#6347e7);color:white;border:1px solid #7966ee;border-radius:28px;padding:13px 20px;box-shadow:0 7px 23px #30296c40;font-size:14px}
+.askLaunch svg,.askHeader svg{color:#8dffdb}
+.askPanel{display:flex;flex-direction:column;width:min(402px,calc(100vw - 48px));max-height:calc(100dvh - 46px);padding:0;border:1px solid #d1d7ec;border-radius:20px;overflow:hidden;box-shadow:0 14px 70px #14204736}
+.askPanel button{min-height:32px;padding:6px 10px}
+.askHeader{background:linear-gradient(120deg,#121b39,#372578);color:white;padding:16px;flex:none}
+.askHeader b{margin-right:auto;font-size:16px}
+.askHeader button{background:#ffffff10;border:1px solid #ffffff35;color:white}
+.askHeader button:hover{background:#ffffff24}
+.askLog{background:#f6f7fe;overflow:auto;overscroll-behavior:contain;padding:18px;min-height:88px;height:310px;overflow-wrap:anywhere}
+.askExamples{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 10px}
+.askExamples button{color:#4835bf;font-size:12px;border-color:#d6d0fc;border-radius:18px}
+.asked,.answered,.askChoice{margin-bottom:12px;padding:10px 13px;border-radius:13px;white-space:pre-wrap;line-height:1.5}
+.asked{margin-left:auto;width:fit-content;max-width:88%;background:#5940d1;color:white;border-bottom-right-radius:2px}
+.answered,.askChoice{background:white;border:1px solid #e2e5f2;border-bottom-left-radius:2px}
+.askChoice pre{max-height:130px;font-size:12px}
+.askControls{padding:13px 16px 12px;border-top:1px solid var(--line);overflow:auto;flex-shrink:0;max-height:52dvh}
+.askControls select{font-size:13px;width:auto;min-height:34px;margin:0;padding:6px}
+.askControls form{margin:12px 0}
+.askControls input{margin:0;min-width:0}
+.askControls label{font-size:12px;margin:0}
+.askControls input[type=checkbox]{width:auto;min-height:0;accent-color:var(--accent)}
+.askControls form button{min-height:42px}
+.askVoice button{color:#4430b6;background:#f1edff;border:none}
+.askVoice button[aria-pressed=true]{background:#ffe6ec;color:#ab1d40}
+.askControls small,.askControls details,.askLog small{font-size:12px;line-height:1.4}
+.askControls details{margin:8px 0 0;padding:0;border:0}
+.askControls button:disabled,.askLog button:disabled{opacity:.55;cursor:default}
+@media(max-width:560px){.assistantShell{right:12px;bottom:12px}.askPanel{width:calc(100vw - 24px)}.askHeader{padding:12px}.askHeader b{font-size:14px}.askControls{padding:12px}.askLog{padding:14px}}

@@ -1,0 +1,72 @@
+import unittest
+from unittest.mock import patch
+import json
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from dashboard_assistant import planner, reports, parse_plan
+from verification_api import app, TOKEN
+from operator_access import ROLES
+
+
+class AssistantTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(reports.credentials,{"openai":("secret","test"), "claude":("secret","test")},clear=True))
+        self.enterContext(patch.dict(planner.pending,{},clear=True))
+        self.send = self.enterContext(patch("dashboard_assistant.post"))
+        self.client = TestClient(app,base_url="http://127.0.0.1:8767")
+        self.client.headers["Authorization"] = "Bearer "+TOKEN
+
+    def preview(self,provider="openai",question="Inspect demo API and show logs"):
+        return self.client.post("/v1/assistant/preview",json=dict(provider=provider,question=question))
+
+    def approve(self, ticket, approve=True):
+        return self.client.post("/v1/assistant/plan",json=dict(preview_id=ticket,approve=approve))
+
+    def test_two_providers_with_explicit_approval(self):
+        steps = [{"action":"inspect","target":"demo-api"},{"action":"logs"}]
+        for provider,reply in [
+            ("openai",{"choices":[{"finish_reason":"stop","message":{"content":json.dumps(steps)}}]}),
+            ("claude",{"stop_reason":"end_turn","content":[{"type":"text","text":json.dumps(steps)}]})]:
+            self.send.reset_mock()
+            self.send.return_value = reply
+            res = self.preview(provider)
+            self.assertEqual(res.status_code,200)
+            self.assertNotIn("secret",res.text)
+            ticket=res.json()["preview_id"]
+            self.assertEqual(self.approve(ticket,False).status_code,422)
+            self.send.assert_not_called()
+            self.assertEqual(self.approve(ticket).json(),dict(steps=steps))
+            self.assertEqual(self.approve(ticket).status_code,409)
+            self.send.assert_called_once()
+
+    def test_owner_and_expiry(self):
+        ticket = self.preview().json()["preview_id"]
+        with self.assertRaises(HTTPException) as caught:
+            planner.plan(dict(preview_id=ticket,approve=True),b"another")
+        self.assertEqual(caught.exception.status_code,409)
+        with patch("dashboard_assistant.time.monotonic",return_value=10**12):
+            self.assertEqual(self.approve(ticket).status_code,409)
+        self.send.assert_not_called()
+
+    def test_no_authority_for_mutations(self):
+        for steps in [[{"action":"aiSend"}],[{"action":"inspect","target":"other"}],
+                      [{"action":"audit","url":"x"}],[{"action":"health"}]*5,
+                      [{"action":"logs","target":"demo"}],{"action":"audit"}]:
+            with self.assertRaises(ValueError):
+                parse_plan(json.dumps(steps),"inspect demo")
+        self.send.return_value={"choices":[{"finish_reason":"stop","message":{"content":'[{"action":"approve"}]'}}]}
+        ticket=self.preview().json()["preview_id"]
+        self.assertEqual(self.approve(ticket).status_code,502)
+        self.assertEqual(self.approve(ticket).status_code,409)
+        self.send.assert_called_once()
+
+    def test_access(self):
+        for role,permissions in ROLES.items():
+            for route in ("preview","plan"):
+                self.assertEqual(("POST","/v1/assistant/"+route) in permissions,role=="provider")
+        self.assertEqual(self.preview(question="Bearer private").status_code,422)
+        self.assertEqual(self.preview(question="x"*501).status_code,422)
+        self.client.headers.pop("Authorization")
+        self.assertEqual(self.preview().status_code,401)
+        self.send.assert_not_called()

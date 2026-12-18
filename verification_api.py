@@ -22,6 +22,7 @@ from benchmark_multisource import compare, rule
 from benchmark_projection import checked_payload
 from trusted_evidence import retrieve
 
+from dashboard_assistant import planner
 from workload_monitor import lifespan, current
 import incident_analytics
 from operator_access import require_role
@@ -195,6 +196,8 @@ async def incidents(request: Request):
         raise HTTPException(503,"Incident storage or integrity check failed") from None
 
 @app.post("/v1/inspect/live")
+@app.post("/v1/assistant/preview")
+@app.post("/v1/assistant/plan")
 @app.post("/v1/ai/preview")
 @app.post("/v1/ai/generate")
 @app.post("/v1/verify/live/report")
@@ -226,6 +229,13 @@ async def verify(request: Request):
                 return JSONResponse(data, headers={"Cache-Control":"no-store"})
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 raise HTTPException(503, "Incident evidence or audit unavailable") from None
+        if request.url.path in ("/v1/assistant/preview","/v1/assistant/plan"):
+            if request.url.query:
+                raise ValueError()
+            owner = hashlib.sha256(request.headers["authorization"].encode()).digest()
+            operation = planner.preview if request.url.path.endswith("/preview") else planner.plan
+            data = await run_in_threadpool(operation,doc,owner)
+            return JSONResponse(data,headers={"Cache-Control":"no-store"})
         if request.url.path in ("/v1/ai/preview", "/v1/ai/generate"):
             owner = hashlib.sha256(request.headers["authorization"].encode()).digest()
             operation = reports.preview if request.url.path.endswith("/preview") else reports.generate

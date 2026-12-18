@@ -1,0 +1,24 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {parse,pickPod} from './commands.mjs'
+
+test('spoken commands select fixed actions',()=>{
+  assert.deepEqual(parse('Hey Readback, inspect failure demo.'),{action:'inspect',target:'failure-demo'})
+  assert.deepEqual(parse('Review incident one.'),{action:'review',id:1})
+  assert.equal(parse('What is failing?').action,'health')
+  assert.equal(parse('verify my report').action,'check')
+  assert.equal(parse('show thirty day metrics').action,'metrics30')
+  assert.equal(parse('open connection').action,'connection')
+  for(const q of ['delete pod','approve','send to claude','open https://example.org','stop deployment','verify claim and restart'])assert.equal(parse(q),null)
+})
+test('no ambiguous pod selection',()=>{
+  const rows=['api-one','api-two','other'].map(name=>({resource:{kind:'Pod',name}}))
+  assert.throws(()=>pickPod(rows,'api'))
+  assert.throws(()=>pickPod(rows,'missing'))
+  assert.equal(pickPod(rows,'api-two'),rows[1])
+})
+test('one spoken statement checks the selected pod',()=>{
+  assert.deepEqual(parse('Verify the pod is ready.'),{action:'statement',text:'The pod is ready.'})
+  assert.equal(parse('Check that the pod has five restarts').text,'The pod has 5 restarts.')
+  assert.equal(parse('Verify the pod is ready and delete it'),null)
+})

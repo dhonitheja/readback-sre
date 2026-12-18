@@ -7,6 +7,16 @@ const clock=s=>new Date(s*1000).toLocaleTimeString()
 function Monitor({view}){
   const [filter,set]=useState('All')
   const [selected,select]=useState(null)
+  React.useEffect(()=>{
+    function navigate({detail}){
+      if(detail.id)select(detail.id)
+      if(detail.filter)set(detail.filter)
+      const anchor=detail.days?'.monitorMetrics':detail.filter==='Open'?'.observer .scroll':'.observer'
+      document.querySelector(anchor)?.scrollIntoView({block:'center'})
+    }
+    window.addEventListener('readback-view',navigate)
+    return ()=>window.removeEventListener('readback-view',navigate)
+  },[])
   if(!view?.enabled)return null
   const live=view.status==='Live'
   const recent=view.incidents.filter(e=>filter==='All'||(filter==='Open'?e.recovered==null:e.recovered!=null))

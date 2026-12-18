@@ -38,6 +38,11 @@ function Frequency({data}){
 
 export function Metrics({view}){
   const [days,set]=useState('7')
+  useEffect(()=>{
+    const update=({detail})=>{if(detail.days)set(String(detail.days))}
+    window.addEventListener('readback-view',update)
+    return ()=>window.removeEventListener('readback-view',update)
+  },[])
   const revision=view.incidents.map(e=>e.id+'-'+e.recovered).join(',')+'-'+Math.floor((view.captured||0)/60)
   const {data,error}=useHistory('days='+days,revision)
   return <div className="monitorMetrics">

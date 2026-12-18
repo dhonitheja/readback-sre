@@ -2,6 +2,32 @@
 
 Readback checks structured claims against read-only Kubernetes, Prometheus and log evidence. A matching observation alone cannot establish root cause.
 
+## Ask Readback by voice or text
+
+Open **Ask Readback** in the bottom right of the signed-in console. Use the normal Windows launcher with `-OpenConsole -Monitor`. Local command matching needs no model key. Type and press Enter or tap **Talk** once per English command. Allow microphone access only if you want speech recognition. **Speak replies** is optional. Browser speech services can process audio or replies online. Use typed local commands for sensitive environments. Voice input depends on browser support and microphone permissions.
+
+| Say or type | Result |
+| --- | --- |
+| What is failing? | Read the monitor's current deployment states and incident count |
+| Show open incidents | Filter incident history and summarize the first five open cases |
+| Review incident one | Open incident 1. Close the detail dialog to resume commands |
+| Show thirty day metrics | Switch the analytics period and summarize recovery |
+| Inspect failure demo | Select the uniquely matching pod and inspect fresh evidence |
+| Verify the pod is ready | Check the selected pod against a fresh read and show the verdict |
+| Check previous logs | Check previous log indicators on a single-container pod |
+| Sample pod / Stop sampling | Start twelve checks or end that sampling run |
+| Verify report / Verify claim | Run the current report or guided claim |
+| Preview AI report | Prepare a local evidence preview. Sending requires a separate click |
+| Open investigation / Show timeline / Refresh audit / Open connection | Navigate or refresh the relevant section |
+
+Local speech commands run immediately after recognition. Check the selected pod before acting. An ambiguous pod name requires manual selection. No microphone is active until Talk is pressed. Minimize or clear the panel to stop listening. Clear or disconnect removes the tab's assistant conversation. Verification results still use the configured audit journal.
+
+### Optional AI planning
+
+Start the single-worker launcher with `-AIReports` and configure OpenAI or Claude. In operator mode AI planning requires the provider role. Choose a planner in the panel and ask, for example, “Inspect failure-demo and check its previous logs.” Preview shows the exact outgoing JSON for the latest question and fixed instructions. No inventory or prior chat is appended. Never enter credentials. Approving sends one billable request. Review the proposed actions and click **Run steps** to execute them with existing permissions. Previews expire after 60 seconds and cannot be reused. Up to four steps run sequentially. A failure can leave earlier steps completed. The planner cannot run shell commands, approve payments, edit cluster resources or change permissions. Shortcut chips always use local commands.
+
+Run `node --test console-ui/commands.test.mjs` and `python console-ui/check_assistant.py` for offline checks. The browser check needs Playwright and Chromium. It simulates speech input, provider replies and Kubernetes data.
+
 ## Incident analytics and postmortems
 
 Start the console with `-Monitor` and an existing audit path. Go to **Overview → Deployment monitor → Incident analytics**. Choose 7 or 30 UTC calendar days including today. Hover or focus a bar to see the daily count. Counts include retained incidents first detected within the period for the configured context and namespace. The analytics use the whole retained period even when history displays only 50 records. Days without records can include gaps in monitoring.
