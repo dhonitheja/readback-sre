@@ -3,6 +3,7 @@ param(
     [string]$AuditPath = "$env:LOCALAPPDATA\Readback-SRE\verification.sqlite3",
     [switch]$Prometheus,
     [switch]$SaveIncidents,
+    [switch]$Monitor,
     [switch]$OpenConsole,
     [switch]$AIReports,
     [switch]$CheckMcp,
@@ -30,6 +31,7 @@ $settings = @{
     READBACK_LIVE_NAMESPACE = "readback-test"
     READBACK_LIVE_KUBECONFIG = $reader
     READBACK_PROMETHEUS_ENABLED = $(if ($Prometheus) { "1" } else { "0" })
+    READBACK_MONITOR = $(if ($Monitor) { "1" } else { "0" })
     READBACK_SAVE_INCIDENTS = $(if ($SaveIncidents) { "1" } else { "0" })
     READBACK_AUDIT_PATH = [IO.Path]::GetFullPath($AuditPath)
     READBACK_API_TOKEN = (& $pythonExe -c "import secrets; print(secrets.token_urlsafe(32))")

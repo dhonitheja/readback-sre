@@ -22,7 +22,9 @@ from benchmark_multisource import compare, rule
 from benchmark_projection import checked_payload
 from trusted_evidence import retrieve
 
-app=FastAPI(title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
+from workload_monitor import lifespan
+
+app=FastAPI(lifespan=lifespan,title="Readback SRE verification",docs_url=None,redoc_url=None,openapi_url=None)
 TOKEN=os.environ.get("READBACK_API_TOKEN") or secrets.token_urlsafe(32)
 
 @app.get("/")
@@ -88,6 +90,15 @@ def authorize(request: Request):
     header = request.headers.get("authorization","").encode()
     if not secrets.compare_digest(header, ("Bearer "+TOKEN).encode()) and not login.accepts(header):
         raise HTTPException(401,"Authorization required")
+
+@app.get("/v1/monitor")
+async def monitor(request: Request):
+    authorize(request)
+    observer=getattr(request.app.state,"observer",None)
+    view=observer.view if observer else {"enabled":False}
+    if view.get("status")=="Live" and not 0<=time.time()-view["captured"]<=30:
+        view={**view,"status":"Stale","workloads":[]}
+    return JSONResponse(view,headers={"Cache-Control":"no-store"})
 
 @app.get("/v1/resources")
 async def resources(request: Request):

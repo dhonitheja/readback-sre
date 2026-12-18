@@ -43,7 +43,7 @@ td details{margin:0}td pre{width:min(310px,72vw)}#status,#discovery{display:bloc
 <small id="status" role="status">Audit history has not been loaded.</small>
 </section>
 <div id="stats"></div>
-<div id="analytics"></div><section id="incident">
+<div id="monitor"></div><div id="analytics"></div><section id="incident">
 <h2 id="pod">Verify an incident report</h2>
 <p>Check pod state, direct controllers, Prometheus samples and log indicators. Choose a primary pod, then paste a report or add statements below. Up to six distinct metric and log reads per report.</p>
 <div class="row">
@@ -268,7 +268,7 @@ async function request(path,body,asText=false){
   const response=await fetch(path,opts);
   if(response.status===401){
     stopWatch();
-    window.clearInvestigation?.();window.clearShelf?.();
+    window.clearInvestigation?.();window.clearShelf?.();window.stopMonitor?.();
     resetInspection();
     clearRuns();
     browserToken="";
@@ -312,7 +312,7 @@ async function refresh(){
   }catch(e){$("status").textContent="Audit unavailable. "+e.message}
 }
 function clearSession(keepBaseline=false){
-  if(keepBaseline!==true){window.clearInvestigation?.();window.clearShelf?.();}
+  if(keepBaseline!==true){window.clearInvestigation?.();window.clearShelf?.();window.stopMonitor?.();}
   $("report").value="";$("alias").value="";
   inventory=[];records=[];$("fields").replaceChildren();$("claim").value="";$("filter").value="";
   reportOptions();mode(false);fields();stats(null);$("status").textContent="Audit not loaded.";$("discovery").textContent="Resources not loaded.";
@@ -726,7 +726,22 @@ function downloadFile(content,filename,type){
   link.download=filename;link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 };
+window.monitorView=()=>request("/v1/monitor");
+window.inspectMonitored=async name=>{
+  if(busy)return;
+  let idx=inventory.findIndex(i=>i.resource.kind==="Pod"&&i.resource.name===name);
+  if(idx<0){
+    await $("connect").onclick();
+    idx=inventory.findIndex(i=>i.resource.kind==="Pod"&&i.resource.name===name);
+  }
+  $("pod").scrollIntoView();
+  if(idx<0){$("signalStatus").textContent="Pod unavailable. Reload resources.";return}
+  $("subject").value=String(idx);
+  $("subject").onchange();
+  $("inspectPod").click();
+};
 action("connect",async()=>{
+  window.startMonitor?.();
   clearSession(true);await window.loadArchive?.();$("discovery").textContent="Discovering resources…";
   try{
     const data=await request("/v1/resources");

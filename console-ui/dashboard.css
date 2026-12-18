@@ -98,3 +98,10 @@ textarea{font-family:Consolas,monospace}
 #key:target{border-color:var(--accent);box-shadow:0 0 0 4px #6548e81a}
 #connectionHeading{margin-bottom:8px}
 .connectionLink{color:#5137c9;font-weight:600;text-underline-offset:3px}
+.observer{margin:18px 0;border-top:3px solid #7054e8}
+.observer .scroll{max-height:280px}
+.observer select{width:auto;min-height:34px;padding:6px 16px}
+.workloads{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:12px;margin:16px 0}
+.workloads article{padding:14px;background:#f7f8ff;overflow-wrap:anywhere}
+.workloads p{font-size:13px;margin:6px 0}
+.workloads button{font-size:12px;overflow-wrap:anywhere;padding:6px 10px;min-height:32px}

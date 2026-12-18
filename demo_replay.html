@@ -1,0 +1,69 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Readback SRE · Checkout incident</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5fb;color:#17203d;font:16px/1.55 system-ui,sans-serif}
+main,header div{width:min(1080px,92%);margin:auto}header{background:#121733;color:white}header div,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header div{padding:20px 0;font-weight:700;letter-spacing:-.5px;font-size:20px}
+header span{color:#9de4d6;font-size:12px;letter-spacing:1.5px}
+nav{display:flex;gap:8px;margin:30px 0 20px}button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:12px 18px;font-weight:650}
+nav button{flex:1;font-size:14px;background:#e5e8f4;color:#485373}nav [aria-current=true],#go{background:#5b41d8;color:white}
+h1{font-size:clamp(30px,4vw,46px);letter-spacing:-1.8px;line-height:1.12;margin:24px 0 12px}
+p{color:#526080;margin:0 0 24px}article{padding:24px;background:white;border-radius:18px;border:1px solid #dfe2f1}
+.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:20px}h2{font-size:17px;margin:0 0 15px}
+.item{border-top:1px solid #e5e7f0;padding:14px 0}small{color:#626e89}
+.bad,.good,.unknown{font-size:12px;letter-spacing:.35px;font-weight:750;border-radius:7px;padding:4px 8px}
+.bad{color:#a8254a;background:#ffedf1}.good{background:#d8f8ec;color:#006952}.unknown{background:#fff1d5;color:#865000}
+.dark{background:linear-gradient(125deg,#161d3f,#25255a);color:white;border:0}
+.dark small{color:#c7d1ec}.dark .item{border-color:#ffffff24}.dark h2{color:#aef0dc}.dark strong{font-size:19px}
+.note{margin-top:16px;color:#d8e1fb;font-size:14px}footer{margin:22px 0 40px}button:focus-visible{outline:3px solid #059e84}
+@media(max-width:750px){.grid{grid-template-columns:1fr}nav button{font-size:12px;padding:10px 4px}article{padding:16px}}
+</style>
+<header><div>Readback SRE <span>OFFLINE REPLAY · SYNTHETIC DATA</span></div></header>
+<main><nav aria-label="Demo stages"></nav><div aria-live="polite"><h1></h1><p id="intro"></p>
+<div class="grid"><article id="left"></article><article class="dark" id="right"></article></div></div>
+<footer class="line"><small>Local replay · No cluster writes, API calls or credentials</small><button id="go"></button></footer></main>
+<script>
+const replay=/*REPLAY*/;
+const stages=['01  Detect','02  Verify','03  Investigate','04  Recover']
+const titles=['Checkout is running. Can it serve traffic?','Two claims contradict the evidence.','What made the container stop?','The replacement passed three checks.']
+const intro=['A draft says checkout is ready and blames the database. Inspect the workload before forwarding the report.',
+'The Kubernetes phase is Running, but the pod is not ready. Readback checks each statement separately.',
+'The previous process returned the same exit code specified by the startup command. An operator reviews the change.',
+'The simulated operator restored the default entrypoint. Readback tracked the same deployment across a pod replacement.']
+const $=s=>document.querySelector(s)
+function add(p,tag,t,cls=''){const el=document.createElement(tag);el.textContent=t;el.className=cls;p.append(el);return el}
+function row(p,k,v,cls=''){const r=add(p,'div','','line item');add(r,'span',k);add(r,'strong',v,cls)}
+const left=$('#left'),right=$('#right')
+stages.forEach((s,i)=>add($('nav'),'button',s).onclick=()=>show(i))
+function show(i){
+ document.querySelectorAll('nav button').forEach((b,j)=>b.setAttribute('aria-current',String(i===j)))
+ $('h1').textContent=titles[i];$('#intro').textContent=intro[i]
+ left.replaceChildren();right.replaceChildren()
+ add(left,'h2',['Incident draft · Example','Statement review','Evidence and recommended action','Recovery samples · Simulated time'][i])
+ const before=replay.frames[0],w=i===3?replay.frames.at(-1):before
+ if(i<2)replay.claims.forEach(c=>{
+   if(!i)add(left,'div',c.text,'item')
+   else row(left,c.text,c.verdict.replaceAll('_',' '),c.verdict==='VERIFIED'?'good':c.verdict==='CONTRADICTED'?'bad':'unknown')
+ })
+ if(i===2){
+ row(left,'Previous termination','Error · exit 1','bad')
+ row(left,'Command override','/bin/sh -c "exit 1"')
+ add(left,'div','Likely trigger · The shell explicitly exits with code 1. Check the override before investigating a database outage.','item')
+ add(left,'small','Suggested action · Review and remove the unintended startup override. A human controls the change.')
+ }
+ if(i===3){
+ replay.frames.forEach((f,j)=>row(left,'T + '+j*5+' s · '+f.pods[0],f.state,j===0?'bad':j===3?'good':'unknown'))
+ add(left,'small','The replacement pod has a new UID. Its counter starts separately. These samples cannot establish end-to-end service health.')
+ }
+ add(right,'h2','Deployment / checkout')
+ row(right,'Container',i===3?'Running':w.reason)
+ row(right,'Available replicas',w.available+' / '+w.desired)
+ row(right,'Restarts',Object.values(w.counters)[0])
+ row(right,'Monitor',w.state)
+ add(right,'div',['A running phase alone cannot confirm readiness.','Corrected report · Checkout is not ready. No replicas are available. The database claim remains unverified.','The exit code supports the command hypothesis. Customer impact is unknown.','Three stable observations over ten seconds. Check service traffic separately.'][i],'note')
+ $('#go').textContent=['Verify the draft →','Inspect the failure →','Replay recovery →','Restart demo ↻'][i]
+ $('#go').onclick=()=>show((i+1)%4)
+}
+show(0)
+</script></html>
