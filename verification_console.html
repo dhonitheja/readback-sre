@@ -248,7 +248,7 @@ function mode(on){
   }
   preview();
 }
-async function request(path,body){
+async function request(path,body,asText=false){
   const token=browserToken||$("token").value.trim();
   if(!token) throw Error("Enter the local bearer token.");
   const opts={headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(path.endsWith("/generate")?210000:path.endsWith("/report")||path.endsWith("/preview")?135000:70000)};
@@ -264,7 +264,7 @@ async function request(path,body){
     throw Error("Sign-in rejected. Restart with -OpenConsole or use the token from the current server.");
   }
   if(!response.ok) throw Error((await response.json()).detail||"Request failed.");
-  return response.json();
+  return asText?response.text():response.json();
 }
 function render(){
   const q=$("filter").value.trim().toLowerCase(),table=$("records");
@@ -315,6 +315,7 @@ function action(id,fn){
 }
 let watchTimer=null, remaining=0;
 function stopWatch(){
+  if(remaining && inspection)$("signalStatus").textContent+=" · Sampling stopped after "+(12-remaining)+" of 12 checks";
   clearTimeout(watchTimer);
   remaining=0;
   $("watchPod").textContent="Sample 12 times";
@@ -331,6 +332,7 @@ async function watchTick(){
   $("watchPod").textContent="Stop sampling ("+remaining+" left)";
   await $("inspectPod").onclick();
   remaining=Math.max(0,remaining-1);
+  if(!remaining && inspection)$("signalStatus").textContent+=" · 12 of 12 checks complete";
   if(!remaining||!inspection){stopWatch();return}
   $("watchPod").textContent="Stop sampling ("+remaining+" left)";
   watchTimer=setTimeout(watchTick,5000);
@@ -367,7 +369,9 @@ action("inspectPod",async()=>{
   if(!resource){status.textContent="Select a primary pod first.";return}
   status.textContent="Reading Kubernetes status and events…";
   try{
-    const data=await request("/v1/inspect/live",JSON.stringify({resource}));
+    // Preserve the server's numeric types for Python's canonical evidence hash.
+    const raw=await request("/v1/inspect/live",JSON.stringify({resource}),true);
+    const data=JSON.parse(raw);
     const box=$("signalsSummary"),rep=data.replicas;
     const alert=["CrashLoopBackOff","ImagePullBackOff","ErrImagePull","OOMKilled","Error"];
     add(box,"strong","Pod Ready · "+data.ready,data.ready==="False"?"CONTRADICTED":data.ready==="True"?"VERIFIED":"NOT_VERIFIABLE");
@@ -393,13 +397,13 @@ action("inspectPod",async()=>{
     $("signalReceipt").textContent=[data.scope,"Captured "+new Date(data.capture.started_unix*1000).toISOString(),
       "Evidence SHA-256 "+data.results[0].evidence_input_sha256,
       data.audit?"Audit "+data.audit.id+" · "+data.audit.sha256:"Audit disabled"].join("\n");
-    inspection=data;
+    inspection=raw;
     $("signals").hidden=false;
     await refresh();
   }catch(e){status.textContent=e.message}
 });
 $("downloadSignals").onclick=()=>{
-  if(inspection)downloadFile(JSON.stringify(inspection,null,2),"readback-incident.json","application/json");
+  if(inspection)downloadFile(inspection,"readback-incident.json","application/json");
 };
 const categories={
   supported:"Verified",contradiction:"Contradicted",unsupported_cause:"Unsupported cause",

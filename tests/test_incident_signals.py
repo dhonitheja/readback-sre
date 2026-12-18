@@ -132,3 +132,20 @@ class IncidentTests(unittest.TestCase):
             run.return_value.stdout = b'{"kind":"EventList","items":[]}'
             event_page(path,"reader",NS,path)
             self.assertEqual(run.call_args.args[0][-3:],["get","--raw","/api/v1/namespaces/demo/events?limit=500"])
+
+    def test_export_preserves_zero_rate_hash(self):
+        from incident_history import History
+        from verification_audit import digest
+        with patch("incident_signals.history", History()):
+            self.collect.return_value = (self.items, time.time()-10, time.time()-9)
+            self.inspect()
+            self.collect.return_value = (self.items, time.time(), time.time())
+            data = self.inspect()
+        rate = data["containers"][0]["history"]["restarts_per_minute"]
+        self.assertIs(type(rate), float)
+        self.assertEqual(rate, 0.0)
+        expected = data.pop("results")[0]["evidence_input_sha256"]
+        data.pop("audit")
+        self.assertEqual(digest(data), expected)
+        data["containers"][0]["history"]["restarts_per_minute"] = 0
+        self.assertNotEqual(digest(data), expected)
