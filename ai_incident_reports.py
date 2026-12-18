@@ -1,4 +1,5 @@
 """Review a restricted snapshot, request one AI draft, then verify it independently."""
+import http.client
 import json
 import os
 import re
@@ -48,6 +49,32 @@ def snapshot(resource, container):
     return values, data["capture"]
 
 
+class DraftError(ValueError):
+    """Only fixed local messages may be shown to the operator."""
+
+
+def claude_text(reply):
+    reason = reply.get("stop_reason")
+    if reason == "max_tokens":
+        raise DraftError("Claude reached the output token limit. Partial draft discarded")
+    if reason == "refusal":
+        raise DraftError("Claude declined to generate the report")
+    if reason != "end_turn":
+        raise DraftError("Claude did not finish the report")
+    blocks = reply["content"]
+    if not isinstance(blocks, list):
+        raise DraftError("Invalid Claude content format")
+    parts = []
+    for block in blocks:
+        kind = block["type"]
+        if kind in ("thinking", "redacted_thinking"):
+            continue
+        if kind != "text" or not isinstance(block.get("text"), str):
+            raise DraftError("Unexpected Claude content block. Draft discarded")
+        parts.append(block["text"])
+    return "\n".join(parts)
+
+
 def draft_text(provider, reply):
     if provider == "openai":
         choice, = reply["choices"]
@@ -56,11 +83,11 @@ def draft_text(provider, reply):
             raise ValueError()
         text = message["content"]
     else:
-        if reply["stop_reason"] != "end_turn" or any(b["type"] != "text" for b in reply["content"]):
-            raise ValueError()
-        text = "\n".join(b["text"] for b in reply["content"])
-    if not isinstance(text, str) or not text.strip() or len(text) > 12000:
-        raise ValueError()
+        text = claude_text(reply)
+    if not isinstance(text, str) or not text.strip():
+        raise DraftError("Provider returned no report text")
+    if len(text) > 12000:
+        raise DraftError("Draft exceeds the 12000 character limit")
     text.encode("utf-8")
     return text.strip()
 
@@ -125,11 +152,26 @@ class AIReports:
         started = time.monotonic()
         try:
             reply = post(provider, body, credentials)
-            draft = draft_text(provider, reply)
+        except TimeoutError:
+            status = "Provider request timed out"
+        except (OSError, http.client.HTTPException):
+            status = "Provider connection failed"
+        except ValueError:
+            status = "Invalid provider response encoding or JSON"
         except Exception as error:
             status = str(error) if isinstance(error, RuntimeError) and re.fullmatch(
-                r"(openai|claude) HTTP [0-9]{3}", str(error)) else "No complete draft received"
-            raise HTTPException(502, status + ". No automatic retry.") from None
+                r"(openai|claude) HTTP [0-9]{3}", str(error)) else "Provider request failed"
+        else:
+            try:
+                draft = draft_text(provider, reply)
+            except DraftError as error:
+                status = str(error)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                status = "Invalid or incomplete provider response"
+            else:
+                status = None
+        if status:
+            raise HTTPException(502, status + ". No automatic retry.")
         meta = dict(provider=provider, model=credentials[1], preview_capture=capture,
                     request_sha256=request_hash, draft_sha256=digest(draft),
                     generation_ms=round((time.monotonic()-started)*1000, 1))

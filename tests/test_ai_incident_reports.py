@@ -145,3 +145,48 @@ class AIReportTests(unittest.TestCase):
         self.assertEqual(data["results"][1]["reason"],"outside_approved_scope")
         self.assertEqual(data["results"][1]["verdict"],"NOT_VERIFIABLE")
         self.logs.assert_called_once()
+
+    def test_claude_only_verifies_final_text(self):
+        self.doc["provider"] = "claude"
+        self.post.return_value = {"stop_reason":"end_turn", "content":[
+            {"type":"thinking", "thinking":"private-marker"},
+            {"type":"redacted_thinking", "data":"private-marker"},
+            {"type":"text", "text":"The pod is Running."},
+            {"type":"text", "text":"The pod has 5 restarts."}]}
+        res = self.generate(self.preview()["preview_id"])
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertNotIn("private-marker", res.text)
+        self.assertNotIn(b"private-marker", self.db.read_bytes())
+        self.assertEqual(res.json()["original_report"], "The pod is Running.\nThe pod has 5 restarts.")
+        self.assertEqual([r["verdict"] for r in res.json()["results"]], ["VERIFIED","CONTRADICTED"])
+
+    def test_claude_incomplete_or_unsupported_draft(self):
+        self.doc["provider"] = "claude"
+        partial = {"type":"text","text":"private-marker"}
+        for reason, blocks, detail in [
+            ("max_tokens",[partial],"token limit"),
+            ("refusal",[partial],"declined"),
+            ("tool_use",[partial],"did not finish"),
+            ("end_turn",[partial,{"type":"tool_use"}],"Unexpected"),
+            ("end_turn",[{"type":"thinking"}],"no report text"),
+            ("end_turn",[None],"Invalid"),
+            ("end_turn",{},"Invalid")]:
+            with self.subTest(reason=reason, detail=detail):
+                self.post.return_value = {"stop_reason":reason, "content":blocks}
+                ticket = self.preview()["preview_id"]
+                res = self.generate(ticket)
+                self.assertEqual(res.status_code, 502)
+                self.assertIn(detail, res.text)
+                self.assertNotIn("private-marker", res.text)
+                self.assertEqual(self.generate(ticket).status_code, 409)
+        self.assertFalse(self.db.exists())
+
+    def test_safe_provider_diagnostics(self):
+        for error, message in [(TimeoutError,"timed out"), (ConnectionError,"connection failed"),
+                               (ValueError,"JSON")]:
+            self.post.side_effect = error("private-marker")
+            res = self.generate(self.preview()["preview_id"])
+            self.assertEqual(res.status_code, 502)
+            self.assertIn(message, res.text)
+            self.assertNotIn("private-marker", res.text)
+        self.assertEqual(self.post.call_count, 3)
