@@ -35,3 +35,16 @@ test('voice disfluencies and a choice of actions',()=>{
   assert.equal(resolveLocal('Do not inspect failure demo').step,null)
   assert.deepEqual(resolveLocal('inspect api.example.com').step,{action:'inspect',target:'api.example.com'})
 })
+
+test('conversational requests for open incidents preserve scope',()=>{
+  for(const q of ['Feeling, uh, like show me the open incidents.',
+    'Show me the open incidents', 'Could you show me all of the active incidents?',
+    'Which incidents are currently open?', 'Do we have any open incidents right now?',
+    'Well, list our unresolved incidents please.']){
+    assert.deepEqual(resolveLocal(q),{step:{action:'incidents'}})
+  }
+  for(const q of ["Don't show me the open incidents", 'Show me the closed incidents',
+    'Show me the open incidents and delete them','Never list the open incidents']){
+    assert.equal(resolveLocal(q).step,null)
+  }
+})

@@ -11,7 +11,7 @@ export const labels={
 function normalize(text){
   return text.toLowerCase().replace(/[’]/g,"'").replace(/[,.?!;:]+(?=\s|$)/g,' ')
     .split(/\s+/).filter(w=>w&&!/^(?:uh+|um+|erm+|uhm+)$/.test(w)).join(' ')
-    .replace(/^(?:(?:hey |hi )?read ?back |please |(?:can|could|would) you |try (?:to )?|okay |ok )+/,'')
+    .replace(/^(?:(?:hey |hi )?read ?back |please |(?:can|could|would) you |try (?:to )?|okay |ok |(?:feeling |i feel )?like (?=show |list |check )|(?:so |well )(?=show |list |check ))+/,'')
     .replace(/ please$/,'').trim()
 }
 
@@ -44,7 +44,7 @@ export function parse(text){
   if(/^(?:review|open) (?:the )?(?:latest|last) incident$/.test(q))return {action:'review'}
   const rules=[
     ['health',/^(?:(?:show|check|summarize) (?:me )?(?:the )?)?(?:(?:deployment|cluster|system|workload) )?(?:health|status)$|^(?:what(?:'s| is) (?:failing|down)|how (?:is|are) (?:my |the )?(?:cluster|deployments)|are (?:all )?deployments healthy)$/],
-    ['incidents',/^(?:(?:show|list|check) (?:me )?(?:all )?)?(?:open |active )?incidents$|^what incidents are open$/],
+    ['incidents',/^(?:(?:show|list|check|give|tell) (?:me )?|(?:what|which) are |are there |do we have )?(?:all (?:of )?)?(?:the |my |our |any )?(?:currently )?(?:open |active |unresolved )?incidents(?: right now)?$|^(?:what|which) incidents are (?:currently )?(?:open|active)(?: right now)?$/],
     ['latest',/^(?:summarize |explain |read |show )?(?:the )?(?:latest|last) incident$/],
     ['metrics30',/^(?:(?:show|give me) )?(?:30|thirty)[ -]day (?:metrics|analytics|mttr|recovery metrics)$/],
     ['metrics7',/^(?:show )?(?:(?:7|seven)[ -]day )?(?:metrics|analytics|mttr|recovery metrics|mean recovery time)$/],

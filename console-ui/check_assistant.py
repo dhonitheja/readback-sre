@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
             page.route("**/*",route)
             if width==1440:
                 page.add_init_script("""window.spoken=[]
-                window.phrases=['Try uh, try to inspect failure. Uh demo or review.', 'one']
+                window.phrases=['Try uh, try to inspect failure. Uh demo or review.', 'one', 'Feeling, uh, like show me the open incidents.']
                 Object.defineProperty(window, 'speechSynthesis', {value:{
                   cancel(){},speak(reply){window.spoken.push(reply.text)}
                 }})
@@ -91,6 +91,12 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
                 spoken=page.evaluate("window.spoken")
                 assert "CrashLoopBackOff" in spoken[-2] and "contradicted" in spoken[-1]
                 assert TOKEN not in str(spoken)
+                page.click(".askVoice button")
+            else:
+                ask("show me the open incidents")
+            expect(page.locator(".answered").last).to_contain_text("1 open incident.")
+            expect(page.get_by_label("Filter monitor incidents")).to_have_value("Open")
+            post.assert_not_called()
             ask("show metrics")
             expect(page.locator(".answered").last).to_contain_text("1 incident opened")
             ask("review incident one")
