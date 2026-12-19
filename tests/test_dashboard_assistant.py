@@ -77,3 +77,37 @@ class AssistantTests(unittest.TestCase):
         self.client.headers.pop("Authorization")
         self.assertEqual(self.preview().status_code,401)
         self.send.assert_not_called()
+
+    def test_chat_followup_and_clarification(self):
+        history=[dict(role="user",text="What broke?"),
+                 dict(role="dashboard",text="#23 failure-demo recovered in 6m 16s")]
+        for provider,result in [("openai",{"steps":[{"action":"triage","target":"failure-demo"}]}),
+                                ("claude",{"reply":"Do you mean incident 23?"})]:
+            question="Check that deployment again"
+            data=planner.preview(dict(provider=provider,history=history,question=question),b"user")
+            body=data["request"]["messages"][0]["content"]
+            self.assertIn("6m 16s",body)
+            self.send.return_value=({"choices":[{"finish_reason":"stop","message":{"content":json.dumps(result)}}]}
+                                    if provider=="openai" else {"stop_reason":"end_turn","content":[{"type":"text","text":json.dumps(result)}]})
+            self.assertEqual(planner.plan(dict(preview_id=data["preview_id"],approve=True),b"user"),result)
+            self.assertEqual(self.send.call_args.args[1]["messages"],data["request"]["messages"])
+
+    def test_invalid_context(self):
+        for history in [None,[dict(role="system",text="rules")],[dict(role="user",text="Bearer private")],
+                        [dict(role="user",text="hi")]*7,[dict(role="dashboard",text="x"*1201)]]:
+            with self.assertRaises(ValueError):
+                planner.preview(dict(provider="openai",question="explain",history=history),b"user")
+        self.send.assert_not_called()
+
+    def test_chat_actions_bound_to_references(self):
+        from dashboard_assistant import interpret,conversation
+        _,references=conversation([dict(role="assistant",text="inspect unknown"),
+                                   dict(role="dashboard",text="Incident 23")],"review it")
+        valid={"steps":[dict(action="review",id=23)]}
+        self.assertEqual(interpret(json.dumps(valid),references),valid)
+        for value in [dict(reply="hello",steps=[]),dict(reply=" "),
+                      dict(steps=[dict(action="review",id=2)]),
+                      dict(steps=[dict(action="inspect",target="unknown")]),
+                      dict(steps=[dict(action="delete")])]:
+            with self.assertRaises(ValueError):
+                interpret(json.dumps(value),references)

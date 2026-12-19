@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
         return items,time.time(),time.time()
     with patch("dashboard_assistant.post",return_value=reply) as post,patch("live_evidence.collect",capture),patch("incident_signals.collect",capture),patch("incident_signals.event_page",return_value={"items":[]}):
         for width in [1440,390]:
+            post.return_value={"choices":[{"finish_reason":"stop","message":{"content":'{"steps":[{"action":"health"}]}'}}]}
             page=browser.new_page(viewport={"width":width,"height":840})
             page.set_default_timeout(4000)
             errors=[]
@@ -130,6 +131,22 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
             post.reset_mock()
             page.click(".askChoice .primary")
             expect(page.locator(".answered").last).to_contain_text("0 of 1 deployment healthy")
+            post.return_value={"choices":[{"finish_reason":"stop","message":{"content":'{"reply":"The monitored deployment was failing."}'}}]}
+            ask("What does that mean?")
+            expect(page.locator(".askChoice")).to_contain_text("One paid request")
+            post.assert_not_called()
+            page.click(".askChoice .primary")
+            expect(page.locator(".answered").last).to_contain_text("monitored deployment was failing")
+            assert "0 of 1 deployment healthy" in str(post.call_args)
+            post.reset_mock()
+            page.get_by_label("Include last 3").uncheck()
+            ask("Any failures?")
+            page.get_by_label("Automatically run").check()
+            post.return_value={"choices":[{"finish_reason":"stop","message":{"content":'{"steps":[{"action":"past"}]}'}}]}
+            page.click(".askChoice .primary")
+            expect(page.locator(".answered").last).to_contain_text("History · 1 visible")
+            assert "monitored deployment was failing" not in str(post.call_args)
+            post.reset_mock()
             assert page.evaluate("document.documentElement.scrollWidth")<=width
             page.click('[aria-label="Minimize assistant"]')
             page.click("#clear")

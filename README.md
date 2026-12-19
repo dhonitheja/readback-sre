@@ -31,9 +31,13 @@ With `-Monitor` enabled, say **Investigate failures** or **Diagnose failure demo
 
 The general scan prioritizes zero availability and covers at most three deployments, two pods each and six inspection reads including previous logs. Use **Stop investigation** to skip remaining reads. A pending request can still complete. Use **Find similar incidents** for the latest visible incident or **Find similar incidents to incident one** for a specific case. Comparisons use the monitor’s 50 visible records, prefer the same deployment UID and match recorded trigger types. Similar symptoms do not establish a shared cause or a successful fix.
 
-### Optional AI planning
+### Conversational voice and text
 
-Start the single-worker launcher with `-AIReports` and configure OpenAI or Claude. In operator mode AI planning requires the provider role. Choose a planner in the panel and ask, for example, “Inspect failure-demo and check its previous logs.” Preview shows the exact outgoing JSON for the latest question and fixed instructions. No inventory or prior chat is appended. Never enter credentials. Approving sends one billable request. Review the proposed actions and click **Run steps** to execute them with existing permissions. Previews expire after 60 seconds and cannot be reused. Up to four steps run sequentially. A failure can leave earlier steps completed. The planner cannot run shell commands, approve payments, edit cluster resources or change permissions. Shortcut chips always use local commands.
+Start the single-worker launcher with `-AIReports` for both providers, or add `-Provider openai` or `-Provider claude` for just one. In operator mode use the provider role. In Ask Readback choose **OpenAI chat** or **Claude chat**. Tap Talk once per turn or type. Try “Did anything break earlier?”, “How long did it take to recover?” and “Check that deployment again.” Enable Speak replies for audio. Shortcuts always run locally.
+
+Each preview shows the exact outgoing JSON under **Review outgoing data**. Each approval permits one billable request. Previews expire after 60 seconds. By default the question includes up to three completed exchanges from this tab, across modes and providers. Results can contain workload names, incident IDs and log indicators. Each previous message is limited to 1,200 characters. Turn off history to erase working memory and exclude previous exchanges. Clear or disconnect to remove visible chat as well. Never enter credentials.
+
+The model can ask for clarification, explain a previous observation, or propose up to four allowed dashboard steps. AI explanations are unverified. Dashboard readings are shown directly and become available for the next approved follow-up. Review steps manually or enable automatic execution of read-only steps after approval for this mode. Changing mode resets automatic execution. No shell commands or Kubernetes edits are available.
 
 Run `node --test console-ui/*.test.mjs` and `python console-ui/check_assistant.py` for offline checks. The browser check needs Playwright and Chromium. It simulates speech input, provider replies and Kubernetes data.
 

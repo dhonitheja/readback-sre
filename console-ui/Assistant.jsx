@@ -71,6 +71,14 @@ function Assistant(){
     wait(false);progress('')
     append('Stopped. A read already in progress may finish.')
   }
+  const [remember,rememberChat]=useState(true),[auto,autoRun]=useState(false)
+  const memory=useRef([])
+  function rememberTurn(question,text,role){
+    if(!remember)return
+    const safe=text.replace(/bearer\s+\S+|sk-[a-z0-9-]{8,}|[a-z0-9_-]{40,}/gi,'[redacted]')
+    memory.current=[...memory.current.slice(-4),{role:'user',text:question},
+      {role,text:safe.length>1200?safe.slice(0,1180)+'… [truncated]':safe}]
+  }
   const [choices,offer]=useState([])
   const [open,show]=useState(false),[input,edit]=useState(''),[chat,messages]=useState([])
   const [reading,read]=useState(false),[listening,listen]=useState(false),[busy,wait]=useState(false)
@@ -89,6 +97,7 @@ function Assistant(){
   function clear(){
     generation.current++
     working.current=false
+    memory.current=[];rememberChat(true);autoRun(false)
     speaker.current=false
     halt();progress('');offer([]);messages([]);edit('');review(null);propose(null);wait(false);choose('local');read(false)
   }
@@ -110,8 +119,8 @@ function Assistant(){
     if(last?.classList.contains('answered')&&last.offsetHeight>box.clientHeight)
       box.scrollTop+=last.getBoundingClientRect().top-box.getBoundingClientRect().top-8
   }},[chat,preview,plan,open,choices,status])
-  function append(text,user=false){
-    messages(old=>[...old.slice(-15),{text,user}])
+  function append(text,user=false,ai=false){
+    messages(old=>[...old.slice(-15),{text,user,ai}])
     if(!user&&visible.current&&speaker.current&&window.speechSynthesis&&!document.hidden){
       silence()
       say(text)
@@ -126,17 +135,22 @@ function Assistant(){
     try{await fn(valid)}catch(e){if(valid())append(e.message||'Action unavailable.')}
     finally{if(valid()){working.current=false;progress('');wait(false)}}
   }
-  function execute(steps){
-    offer([]);propose(null)
-    run(async valid=>{
+  async function runSteps(steps,valid,question){
       const replies=[]
       for(const step of steps){
         if(!valid())return
         const result=await perform(step,valid,text=>{if(valid())progress(text)})
         replies.push(result)
       }
-      if(valid())append(replies.join('\n'))
-    })
+      if(valid()){
+        const text=replies.join('\n')
+        if(question)rememberTurn(question,text,'dashboard')
+        append(text)
+      }
+  }
+  function execute(steps,question){
+    offer([]);propose(null)
+    run(valid=>runSteps(steps,valid,question))
   }
   function submit(raw,local=false){
     if(mic.current||working.current)return
@@ -154,11 +168,12 @@ function Assistant(){
         offer(result.choices)
         append('Which action? Tap a choice or say its number. '+result.choices.map((c,i)=>(i+1)+'. '+c.label).join('. '))
       }
-      else if(result.step)execute([result.step])
-      else append('I did not run that. Try “Inspect failure demo”, “Review incident one” or pick an AI planner for a longer request.')
+      else if(result.step)execute([result.step],question)
+      else append('I did not run that. Try “Inspect failure demo”, “Review incident one” or choose AI chat for a longer request.')
     }else run(async valid=>{
-      const data=await window.assistantRequest('preview',{question,provider})
-      if(valid())review(data)
+      const history=remember?memory.current:[]
+      const data=await window.assistantRequest('preview',{question,provider,history})
+      if(valid())review({...data,question,count:history.length})
     })
   }
   function approve(){
@@ -166,10 +181,14 @@ function Assistant(){
     const preview_id=preview.preview_id
     review(null)
     run(async valid=>{
-      const {steps}=await window.assistantRequest('plan',{preview_id,approve:true})
+      const {steps,reply}=await window.assistantRequest('plan',{preview_id,approve:true})
       if(!valid())return
-      if(!steps.length)return append('No supported actions proposed. Nothing ran.')
-      propose(steps)
+      if(reply){
+        rememberTurn(preview.question,reply,'assistant')
+        return append(reply,false,true)
+      }
+      if(auto)return runSteps(steps,valid,preview.question)
+      propose({steps,question:preview.question})
     })
   }
   function record(){
@@ -201,7 +220,7 @@ function Assistant(){
         {!chat.length&&<><h2>What should I check?</h2><p>Ask about a deployment, review an incident or run a verification.</p>
           <div className="askExamples">{examples.map(q=><button key={q} disabled={busy||listening} onClick={()=>submit(q,true)}>{q}</button>)}</div>
           <small>Shortcuts always run locally.</small></>}
-        {chat.map(({text,user},i)=><div key={i} className={user?'asked':'answered'}>{text}</div>)}
+        {chat.map(({text,user,ai},i)=><div key={i} className={user?'asked':'answered'}>{ai&&<strong>AI explanation · unverified<br/></strong>}{text}</div>)}
         {!!choices.length&&<div className="askExamples">
           {choices.map((c,i)=><button key={i} disabled={listening||busy} onClick={()=>execute([c.step])}>{i+1}. {c.label}</button>)}
           <button disabled={listening||busy} onClick={()=>submit('cancel',true)}>Cancel</button>
@@ -209,30 +228,34 @@ function Assistant(){
         {busy&&(status?<div className="askChoice"><b role="status">{status}…</b><br/>
           <button onClick={stopInvestigation}>Stop investigation</button></div>:<p role="status">Working…</p>)}
         {preview&&<div className="askChoice"><b>Send to {preview.provider}?</b>
-          <p>One paid request. Review the text below. The preview expires in 60 seconds.</p>
-          <pre>{JSON.stringify(preview.request,null,2)}</pre>
+          <p>One paid request. Includes {preview.count} earlier messages. Review before sending. Expires in 60 seconds.</p>
+          <p>{preview.question}</p>
+          <details><summary>Review outgoing data</summary><pre>{JSON.stringify(preview.request,null,2)}</pre></details>
+          <label><input type="checkbox" checked={auto} onChange={e=>autoRun(e.target.checked)}/> Automatically run proposed read-only checks after approval</label><br/>
           <button className="primary" onClick={approve}>Approve one paid request</button> <button onClick={()=>review(null)}>Cancel</button></div>}
         {plan&&<div className="askChoice"><b>Review proposed actions</b>
-          <ol>{plan.map((s,i)=><li key={i}>{labels[s.action]} {s.target||''}</li>)}</ol>
-          <button className="primary" onClick={()=>execute(plan)}>Run steps</button> <button onClick={()=>propose(null)}>Cancel</button></div>}
+          <ol>{plan.steps.map((s,i)=><li key={i}>{labels[s.action]} {s.target||(s.id?'#'+s.id:'')}</li>)}</ol>
+          <button className="primary" onClick={()=>execute(plan.steps,plan.question)}>Run steps</button> <button onClick={()=>propose(null)}>Cancel</button></div>}
       </div>
       <div className="askControls">
         <div className="spread">
-          <select aria-label="Assistant mode" value={provider} disabled={busy||listening} onChange={e=>{offer([]);choose(e.target.value);review(null);propose(null)}}>
-            <option value="local">Local commands</option><option value="openai">OpenAI planner</option><option value="claude">Claude planner</option>
+          <select aria-label="Assistant mode" value={provider} disabled={busy||listening} onChange={e=>{offer([]);autoRun(false);choose(e.target.value);review(null);propose(null)}}>
+            <option value="local">Local commands</option><option value="openai">OpenAI chat</option><option value="claude">Claude chat</option>
           </select>
           {window.speechSynthesis&&<label><input type="checkbox" checked={reading} onChange={e=>{speaker.current=e.target.checked;read(e.target.checked);silence()}}/> Speak replies</label>}
         </div>
+        {provider!=='local'&&<label><input type="checkbox" checked={remember} disabled={busy||listening}
+          onChange={e=>{memory.current=[];rememberChat(e.target.checked);review(null);propose(null)}}/> Include last 3 completed exchanges with dashboard results (off clears memory)</label>}
         <form onSubmit={e=>{e.preventDefault();submit(input)}}>
           <input ref={field} aria-label="Assistant command" value={input} disabled={busy||listening} maxLength={500} autoComplete="off"
-            onChange={e=>edit(e.target.value)} placeholder={listening?'Listening…':'Type a command…'}/>
+            onChange={e=>edit(e.target.value)} placeholder={listening?'Listening…':provider==='local'?'Type a command…':'Ask a question or follow up…'}/>
           <button className="primary" disabled={busy||listening||!input.trim()}>{provider==='local'?'Run':'Preview'}</button>
         </form>
         <div className="askVoice">
           {Recognition&&<button type="button" disabled={busy||!!preview||!!plan} aria-pressed={listening} onClick={record}><Wave/>{listening?'Stop':'Talk'}</button>}
           <small>{Recognition?'Tap once per command. Browser speech services may process audio or spoken replies online.':'Voice input unavailable here. Type instead.'}</small>
         </div>
-        <details><summary>Commands and privacy</summary><small>“Investigate failures” checks deployments, incident history, pods and previous log indicators locally. Try “Inspect demo API”, “Sample pod”, “Stop sampling”, “Review incident one”, “Show timeline”, “Verify the pod is ready”, “Verify claim”, “Preview AI report” or “Open connection”. Local commands run immediately. AI mode previews your latest message only. Never enter secrets. Clear removes this conversation.</small></details>
+        <details><summary>Commands and privacy</summary><small>“Investigate failures” checks deployments, incident history, pods and previous log indicators locally. Try “Inspect demo API”, “Sample pod”, “Stop sampling”, “Review incident one”, “Show timeline”, “Verify the pod is ready”, “Verify claim”, “Preview AI report” or “Open connection”. Local commands run immediately. Chat can include prior questions, AI replies and dashboard results across modes. Clear resets memory. Never enter secrets. Clear removes this conversation.</small></details>
       </div>
     </section>}
   </div>
