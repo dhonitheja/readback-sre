@@ -49,6 +49,13 @@ class AssistantTests(unittest.TestCase):
             self.assertEqual(self.approve(ticket).status_code,409)
         self.send.assert_not_called()
 
+    def test_investigation_plan(self):
+        for action in ("triage","similar"):
+            steps=[{"action":action}]
+            self.assertEqual(parse_plan(json.dumps(steps),"investigate failures"),steps)
+            with self.assertRaises(ValueError):
+                parse_plan(json.dumps(steps*2),"investigate failures")
+
     def test_no_authority_for_mutations(self):
         for steps in [[{"action":"aiSend"}],[{"action":"inspect","target":"other"}],
                       [{"action":"audit","url":"x"}],[{"action":"health"}]*5,

@@ -24,11 +24,17 @@ Open **Ask Readback** in the bottom right of the signed-in console. Use the norm
 
 Local speech commands run immediately after recognition. Check the selected pod before acting. An ambiguous pod name requires manual selection. No microphone is active until Talk is pressed. Minimize or clear the panel to stop listening. Clear or disconnect removes the tab's assistant conversation. Verification results still use the configured audit journal.
 
+### One-request investigations
+
+With `-Monitor` enabled, say **Investigate failures** or **Diagnose failure demo**. The local assistant reads the monitor, opens the incident filter, compares earlier triggers, discovers current pods and checks ownership, readiness, exits and events. For a restarted regular container with failure history it may check previous log indicators. Results stay in the panel and include audit IDs when available. No model key is required. Your report draft and pod selection stay intact.
+
+The general scan prioritizes zero availability and covers at most three deployments, two pods each and six inspection reads including previous logs. Use **Stop investigation** to skip remaining reads. A pending request can still complete. Use **Find similar incidents** for the latest visible incident or **Find similar incidents to incident one** for a specific case. Comparisons use the monitor’s 50 visible records, prefer the same deployment UID and match recorded trigger types. Similar symptoms do not establish a shared cause or a successful fix.
+
 ### Optional AI planning
 
 Start the single-worker launcher with `-AIReports` and configure OpenAI or Claude. In operator mode AI planning requires the provider role. Choose a planner in the panel and ask, for example, “Inspect failure-demo and check its previous logs.” Preview shows the exact outgoing JSON for the latest question and fixed instructions. No inventory or prior chat is appended. Never enter credentials. Approving sends one billable request. Review the proposed actions and click **Run steps** to execute them with existing permissions. Previews expire after 60 seconds and cannot be reused. Up to four steps run sequentially. A failure can leave earlier steps completed. The planner cannot run shell commands, approve payments, edit cluster resources or change permissions. Shortcut chips always use local commands.
 
-Run `node --test console-ui/commands.test.mjs` and `python console-ui/check_assistant.py` for offline checks. The browser check needs Playwright and Chromium. It simulates speech input, provider replies and Kubernetes data.
+Run `node --test console-ui/*.test.mjs` and `python console-ui/check_assistant.py` for offline checks. The browser check needs Playwright and Chromium. It simulates speech input, provider replies and Kubernetes data.
 
 ## Incident analytics and postmortems
 

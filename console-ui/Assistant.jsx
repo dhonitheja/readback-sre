@@ -1,3 +1,4 @@
+import {investigate} from './triage.mjs'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {duration} from './IncidentReview'
@@ -11,10 +12,14 @@ function say(text){
     window.speechSynthesis.speak(utterance)
   }catch{ /* The written reply remains visible. */ }
 }
-const examples=['What is failing?','Show open incidents','Summarize latest incident','Inspect pod','Previous logs','Show metrics','Verify report','Refresh audit']
+const examples=['Investigate failures','Find similar incidents','What is failing?','Show open incidents','Summarize latest incident','Inspect pod','Previous logs','Show metrics','Verify report','Refresh audit']
 const navEvent=(detail)=>window.dispatchEvent(new CustomEvent('readback-view',{detail}))
-async function perform(step,valid){
+async function perform(step,valid,progress){
   const {action}=step
+  if(action==='triage'||action==='similar'){
+    return investigate(step,{monitorView:window.monitorView,incidentStats:window.incidentStats,
+      navigate:navEvent,discover:window.agentDiscover,inspect:window.agentInspect},valid,progress)
+  }
   if(action==='metrics7'||action==='metrics30'){
     const days=action==='metrics7'?7:30
     const d=await window.incidentStats('days='+days)
@@ -54,6 +59,13 @@ function Wave(){
   return <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2.3"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
 }
 function Assistant(){
+  const [status,progress]=useState('')
+  function stopInvestigation(){
+    generation.current++
+    working.current=false
+    wait(false);progress('')
+    append('Stopped. A read already in progress may finish.')
+  }
   const [choices,offer]=useState([])
   const [open,show]=useState(false),[input,edit]=useState(''),[chat,messages]=useState([])
   const [reading,read]=useState(false),[listening,listen]=useState(false),[busy,wait]=useState(false)
@@ -73,7 +85,7 @@ function Assistant(){
     generation.current++
     working.current=false
     speaker.current=false
-    halt();offer([]);messages([]);edit('');review(null);propose(null);wait(false);choose('local');read(false)
+    halt();progress('');offer([]);messages([]);edit('');review(null);propose(null);wait(false);choose('local');read(false)
   }
   useEffect(()=>{
     window.resetAssistant=clear
@@ -86,7 +98,13 @@ function Assistant(){
     return ()=>{document.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',onHide)}
   },[])
   useEffect(()=>{if(open)field.current?.focus({preventScroll:true})},[open])
-  useEffect(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[chat,preview,plan,open,choices])
+  useEffect(()=>{if(log.current){
+    const box=log.current
+    box.scrollTop=box.scrollHeight
+    const last=box.lastElementChild
+    if(last?.classList.contains('answered')&&last.offsetHeight>box.clientHeight)
+      box.scrollTop+=last.getBoundingClientRect().top-box.getBoundingClientRect().top-8
+  }},[chat,preview,plan,open,choices,status])
   function append(text,user=false){
     messages(old=>[...old.slice(-15),{text,user}])
     if(!user&&visible.current&&speaker.current&&window.speechSynthesis&&!document.hidden){
@@ -101,7 +119,7 @@ function Assistant(){
     working.current=true
     wait(true)
     try{await fn(valid)}catch(e){if(valid())append(e.message||'Action unavailable.')}
-    finally{if(valid()){working.current=false;wait(false)}}
+    finally{if(valid()){working.current=false;progress('');wait(false)}}
   }
   function execute(steps){
     offer([]);propose(null)
@@ -109,7 +127,7 @@ function Assistant(){
       const replies=[]
       for(const step of steps){
         if(!valid())return
-        const result=await perform(step,valid)
+        const result=await perform(step,valid,text=>{if(valid())progress(text)})
         replies.push(result)
       }
       if(valid())append(replies.join('\n'))
@@ -183,7 +201,8 @@ function Assistant(){
           {choices.map((c,i)=><button key={i} disabled={listening||busy} onClick={()=>execute([c.step])}>{i+1}. {c.label}</button>)}
           <button disabled={listening||busy} onClick={()=>submit('cancel',true)}>Cancel</button>
         </div>}
-        {busy&&<p role="status">Working…</p>}
+        {busy&&(status?<div className="askChoice"><b role="status">{status}…</b><br/>
+          <button onClick={stopInvestigation}>Stop investigation</button></div>:<p role="status">Working…</p>)}
         {preview&&<div className="askChoice"><b>Send to {preview.provider}?</b>
           <p>One paid request. Review the text below. The preview expires in 60 seconds.</p>
           <pre>{JSON.stringify(preview.request,null,2)}</pre>
@@ -208,7 +227,7 @@ function Assistant(){
           {Recognition&&<button type="button" disabled={busy||!!preview||!!plan} aria-pressed={listening} onClick={record}><Wave/>{listening?'Stop':'Talk'}</button>}
           <small>{Recognition?'Tap once per command. Browser speech services may process audio or spoken replies online.':'Voice input unavailable here. Type instead.'}</small>
         </div>
-        <details><summary>Commands and privacy</summary><small>Try “Inspect demo API”, “Sample pod”, “Stop sampling”, “Review incident one”, “Show timeline”, “Verify the pod is ready”, “Verify claim”, “Preview AI report” or “Open connection”. Local commands run immediately. AI mode previews your latest message only. Never enter secrets. Clear removes this conversation.</small></details>
+        <details><summary>Commands and privacy</summary><small>“Investigate failures” checks deployments, incident history, pods and previous log indicators locally. Try “Inspect demo API”, “Sample pod”, “Stop sampling”, “Review incident one”, “Show timeline”, “Verify the pod is ready”, “Verify claim”, “Preview AI report” or “Open connection”. Local commands run immediately. AI mode previews your latest message only. Never enter secrets. Clear removes this conversation.</small></details>
       </div>
     </section>}
   </div>

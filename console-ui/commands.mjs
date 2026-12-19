@@ -1,4 +1,5 @@
 export const labels={
+  triage:'Investigate failures and check previous log indicators',similar:'Find similar incidents',
   health:'Check deployment health',incidents:'Show open incidents',metrics7:'Show seven-day recovery metrics',
   metrics30:'Show thirty-day recovery metrics',inspect:'Inspect pod',logs:'Check previous logs',
   audit:'Refresh audit history',overview:'Open overview',report:'Open incident report',
@@ -42,7 +43,10 @@ export function parse(text){
   const q=normalize(text)
   if(/ (?:or|and then) /.test(q))return null
   if(/^(?:review|open) (?:the )?(?:latest|last) incident$/.test(q))return {action:'review'}
+  const similar=q.match(/^(?:find|show|search for|look for) (?:me )?(?:similar incidents|incidents similar to (?:the )?latest incident)(?: (?:to |for )?incident #?([1-9][0-9]{0,14}|one|two|three|four|five))?$/)
+  if(similar)return similar[1]?{action:'similar',id:Number(similar[1])||["","one","two","three","four","five"].indexOf(similar[1])}:{action:'similar'}
   const rules=[
+    ['triage',/^(?:run (?:a |an )?(?:full |automatic )?(?:investigation|triage)|triage|(?:find|investigate|diagnose|troubleshoot|look into|find out) (?:all |the )?(?:open incidents|failures|issues|failing deployments|what(?:'s| is) (?:failing|wrong|down)|why (?:the )?(?:pods|deployments) are failing)(?: and (?:explain why|summarize|check (?:the )?logs|find similar incidents))?)$/],
     ['health',/^(?:(?:show|check|summarize) (?:me )?(?:the )?)?(?:(?:deployment|cluster|system|workload) )?(?:health|status)$|^(?:what(?:'s| is) (?:failing|down)|how (?:is|are) (?:my |the )?(?:cluster|deployments)|are (?:all )?deployments healthy)$/],
     ['incidents',/^(?:(?:show|list|check|give|tell) (?:me )?|(?:what|which) are |are there |do we have )?(?:all (?:of )?)?(?:the |my |our |any )?(?:currently )?(?:open |active |unresolved )?incidents(?: right now)?$|^(?:what|which) incidents are (?:currently )?(?:open|active)(?: right now)?$/],
     ['latest',/^(?:summarize |explain |read |show )?(?:the )?(?:latest|last) incident$/],
@@ -59,6 +63,8 @@ export function parse(text){
     ['timeline',/^(?:show |open )?(?:evidence )?timeline$/]
   ]
   for(const [action,pattern] of rules)if(pattern.test(q))return {action}
+  const diagnose=q.match(/^(?:diagnose|troubleshoot|investigate deployment) (?:the deployment )?([a-z0-9][a-z0-9. -]{0,252})$/)
+  if(diagnose&&!/ (?:and|then|or) /.test(q))return {action:'triage',target:diagnose[1].replaceAll(' ','-')}
   const statement=q.match(/^(?:verify|check) (?:that )?(?:the |this )?pod (is (?:not )?(?:ready|running|pending|failed|succeeded)|has (?:[0-9]+|zero|one|two|three|four|five) restarts?)$/)
   if(statement){
     const words=['zero','one','two','three','four','five']

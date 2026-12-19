@@ -728,6 +728,8 @@ function downloadFile(content,filename,type){
 };
 window.incidentStats=query=>request("/v1/monitor/analytics?"+query);
 window.monitorView=()=>request("/v1/monitor");
+window.agentDiscover=()=>request("/v1/resources");
+window.agentInspect=(resource,previous_logs)=>request("/v1/inspect/live",JSON.stringify({resource,previous_logs}));
 window.inspectMonitored=async name=>{
   if(busy)return;
   let idx=inventory.findIndex(i=>i.resource.kind==="Pod"&&i.resource.name===name);
