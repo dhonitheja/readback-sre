@@ -100,3 +100,34 @@ export function pickPod(rows,target){
   if(matches.length!==1)throw Error(matches.length?'Several pods match. Select one in Investigation and say “inspect pod”.':'No matching pod. Load resources and check the name.')
   return matches[0]
 }
+
+// Resolve spoken names locally. Even a single suggestion requires explicit selection.
+export function deploymentRequest(text){
+  const q=normalize(text)
+  const m=q.match(/^(?:check|inspect|investigate|diagnose|show)(?: the)? (?:deployment (.+)|(.+?) deployment)$/)
+  const name=m?.[1]||m?.[2]
+  if(!name||!/^[a-z0-9][a-z0-9. -]{0,252}$/.test(name)||/\b(?:not|and|or|then|delete|restart|scale)\b/.test(name))return null
+  return name
+}
+
+function distance(a,b){
+  let row=Array.from({length:b.length+1},(_,i)=>i)
+  for(const ch of a){
+    const next=[row[0]+1]
+    for(let j=0;j<b.length;j++)
+      next.push(Math.min(row[j+1]+1,next[j]+1,row[j]+Number(ch!==b[j])))
+    row=next
+  }
+  return row[b.length]
+}
+
+export function deploymentChoices(name,workloads){
+  const compact=s=>s.replace(/[. -]/g,'')
+  const key=compact(name)
+  const limit=key.length>=9?2:key.length>=5?1:0
+  return workloads.filter(w=>w.uid&&Math.abs(compact(w.name).length-key.length)<=limit)
+    .map(w=>({w,score:distance(key,compact(w.name))}))
+    .filter(x=>x.score<=limit)
+    .sort((a,b)=>a.score-b.score||a.w.name.localeCompare(b.w.name))
+    .slice(0,4).map(({w})=>({label:'Check '+w.name,step:{action:'triage',target:w.name,uid:w.uid}}))
+}

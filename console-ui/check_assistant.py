@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
     os.environ.pop("READBACK_WEBHOOKS_FILE",None)
     os.environ.update({"READBACK_LIVE_"+k:"demo" for k in ("KUBECTL","CONTEXT","NAMESPACE","KUBECONFIG")})
     os.environ.update(READBACK_AUDIT_PATH=root+"/journal",READBACK_SAVE_INCIDENTS="0")
-    items=scenario(True)
+    items=json.loads(json.dumps(scenario(True)).replace("checkout","readback-ksm"))
     items[0]["metadata"]["name"]="failure-demo-v1-api"
     app.state.observer=Observer(root+"/journal","demo")
     app.state.observer.sample(items,time.time())
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
             page.route("**/*",route)
             if width==1440:
                 page.add_init_script("""window.spoken=[]
-                window.phrases=['Try uh, try to inspect failure. Uh demo or review.', 'one', 'Feeling, uh, like show me the open incidents.', 'Check whether UH investigation failures has occurred.']
+                window.phrases=['Try uh, try to inspect failure. Uh demo or review.', 'one', 'Feeling, uh, like show me the open incidents.', 'Check whether UH investigation failures has occurred.', 'Uh, can you please check the uh, read back KKSMS deployment.', 'Yes.']
                 Object.defineProperty(window, 'speechSynthesis', {value:{
                   cancel(){},speak(reply){window.spoken.push(reply.text)}
                 }})
@@ -122,6 +122,20 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
             ask("delete pod")
             expect(page.locator(".answered").last).to_contain_text("did not run")
             page.select_option(".askControls select","openai")
+            if width==1440:
+                page.click(".askVoice button")
+            else:
+                ask("Check the read back KKSMS deployment")
+            expect(page.locator(".answered").last).to_contain_text("Did you mean readback-ksm?")
+            post.assert_not_called()
+            if width==1440:
+                page.click(".askVoice button")
+            else:
+                ask("two")
+                expect(page.locator(".answered").last).to_contain_text("No inspection ran")
+                page.get_by_role("button",name="1. Check readback-ksm").click()
+            expect(page.locator(".answered").last).to_contain_text("Investigating readback-ksm")
+            post.assert_not_called()
             ask("which deployments are unhealthy?")
             expect(page.locator(".askChoice")).to_contain_text("One paid request")
             post.assert_not_called()

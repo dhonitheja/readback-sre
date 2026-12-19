@@ -2,7 +2,7 @@ import {investigate,incidentHistory} from './triage.mjs'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {duration} from './IncidentReview'
-import {resolveLocal,labels,pickPod} from './commands.mjs'
+import {deploymentRequest,deploymentChoices,resolveLocal,labels,pickPod} from './commands.mjs'
 
 const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
 function say(text){
@@ -160,6 +160,27 @@ function Assistant(){
       edit('');append('Use a short command without keys or long identifiers.');return
     }
     review(null);propose(null);edit('');append(question,true)
+    if(choices[0]?.step.uid){
+      const answer=resolveLocal(question,choices)
+      offer([])
+      if(answer.cancel||/^(no|nope)[.!?]?$/i.test(question))return append('Cancelled. Nothing ran.')
+      const selected=choices.length===1&&/^(yes|yeah|confirm)[.!?]?$/i.test(question)?choices[0].step:answer.step
+      if(choices.some(c=>c.step===selected))return execute([selected],'Check deployment '+selected.target)
+      offer(choices)
+      return append('Choose a numbered deployment or say cancel. No inspection ran.')
+    }
+    const name=deploymentRequest(question)
+    if(name)return run(async valid=>{
+      offer([])
+      const view=await window.monitorView()
+      if(!valid())return
+      if(!view.enabled||view.status!=='Live')return append('A live deployment monitor is required. Check the connection and -Monitor.')
+      const options=deploymentChoices(name,view.workloads)
+      if(!options.length)return append('No close match for “'+name+'”. Check the deployment name in Overview.')
+      offer(options)
+      append(options.length===1?'Did you mean '+options[0].step.target+'? Tap Check or say yes to inspect it locally.':
+        'Which deployment? Say its number or cancel. '+options.map((o,i)=>(i+1)+'. '+o.step.target).join('. '))
+    })
     if(provider==='local'||local){
       const result=resolveLocal(question,choices)
       offer([])
@@ -219,10 +240,10 @@ function Assistant(){
       <div className="askLog" role="log" ref={log}>
         {!chat.length&&<><h2>What should I check?</h2><p>Ask about a deployment, review an incident or run a verification.</p>
           <div className="askExamples">{examples.map(q=><button key={q} disabled={busy||listening} onClick={()=>submit(q,true)}>{q}</button>)}</div>
-          <small>Shortcuts always run locally.</small></>}
+          <small>Shortcuts and named deployment checks run locally.</small></>}
         {chat.map(({text,user,ai},i)=><div key={i} className={user?'asked':'answered'}>{ai&&<strong>AI explanation · unverified<br/></strong>}{text}</div>)}
         {!!choices.length&&<div className="askExamples">
-          {choices.map((c,i)=><button key={i} disabled={listening||busy} onClick={()=>execute([c.step])}>{i+1}. {c.label}</button>)}
+          {choices.map((c,i)=><button key={i} disabled={listening||busy} onClick={()=>execute([c.step],c.step.uid?'Check deployment '+c.step.target:undefined)}>{i+1}. {c.label}</button>)}
           <button disabled={listening||busy} onClick={()=>submit('cancel',true)}>Cancel</button>
         </div>}
         {busy&&(status?<div className="askChoice"><b role="status">{status}…</b><br/>

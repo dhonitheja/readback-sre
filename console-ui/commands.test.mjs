@@ -48,3 +48,16 @@ test('conversational requests for open incidents preserve scope',()=>{
     assert.equal(resolveLocal(q).step,null)
   }
 })
+
+import {deploymentChoices,deploymentRequest} from './commands.mjs'
+test('confirm speech matches against discovered deployments',()=>{
+  const name=deploymentRequest('Uh, can you please check the uh, read back KKSMS deployment.')
+  assert.equal(name,'read back kksms')
+  const rows=['readback-ksm','demo-api','readback-ksms'].map((name,i)=>({name,uid:String(i)}))
+  const choices=deploymentChoices(name,rows)
+  assert.deepEqual(choices.map(c=>c.step.target),['readback-ksms','readback-ksm'])
+  assert.equal(resolveLocal('two',choices).step.uid,'0')
+  assert.deepEqual(deploymentChoices('random',rows),[])
+  assert.equal(deploymentRequest('do not check the demo deployment'),null)
+  assert.equal(deploymentRequest('check deployment demo and restart'),null)
+})

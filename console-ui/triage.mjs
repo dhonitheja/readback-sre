@@ -60,6 +60,7 @@ export async function investigate(step,api,valid,progress){
   const rank=w=>w.available===0&&w.desired>0?0:w.state==='Failing'?1:2
   const targets=v.workloads.filter(w=>step.target?w.name===step.target:!['Healthy','Scaled down'].includes(w.state)).sort((a,b)=>rank(a)-rank(b))
   if(step.target&&targets.length!==1)return 'No unique deployment named '+step.target+' in the live monitor.'
+  if(step.uid&&targets[0]?.uid!==step.uid)return 'Deployment changed since confirmation. Please ask again.'
   const lines=step.target?['Investigating '+step.target+'.']:[v.active+' open incidents. '+targets.length+' of '+v.workloads.length+' deployments need review.']
   if(!v.workloads.length)lines[0]='No deployment data returned. '+v.active+' open incidents.'
   if(!targets.length&&v.active===0)return lines.join(' ')

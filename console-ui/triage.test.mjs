@@ -80,3 +80,9 @@ test('healthy now and recovered earlier are separate observations',()=>{
   v.status='Stale'
   assert.match(incidentHistory(v),/could not be confirmed/)
 })
+
+test('replacement deployment requires another confirmation',async()=>{
+  const {run,calls}=fixture()
+  assert.match(await run(undefined,{action:'triage',target:'failure-demo',uid:'old'}),/changed/)
+  assert.equal(calls.length,0)
+})
