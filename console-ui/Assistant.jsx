@@ -1,4 +1,4 @@
-import {investigate} from './triage.mjs'
+import {investigate,incidentHistory} from './triage.mjs'
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {duration} from './IncidentReview'
@@ -12,10 +12,15 @@ function say(text){
     window.speechSynthesis.speak(utterance)
   }catch{ /* The written reply remains visible. */ }
 }
-const examples=['Investigate failures','Find similar incidents','What is failing?','Show open incidents','Summarize latest incident','Inspect pod','Previous logs','Show metrics','Verify report','Refresh audit']
+const examples=['Have any failures occurred?','Investigate failures','Find similar incidents','What is failing?','Show open incidents','Summarize latest incident','Inspect pod','Previous logs','Show metrics','Verify report','Refresh audit']
 const navEvent=(detail)=>window.dispatchEvent(new CustomEvent('readback-view',{detail}))
 async function perform(step,valid,progress){
   const {action}=step
+  if(action==='past'){
+    const view=await window.monitorView()
+    if(valid()&&view.enabled&&view.status==='Live')navEvent({filter:'All',history:true})
+    return incidentHistory(view,duration)
+  }
   if(action==='triage'||action==='similar'){
     return investigate(step,{monitorView:window.monitorView,incidentStats:window.incidentStats,
       navigate:navEvent,discover:window.agentDiscover,inspect:window.agentInspect},valid,progress)

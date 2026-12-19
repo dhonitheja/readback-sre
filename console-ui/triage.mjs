@@ -1,3 +1,21 @@
+export function incidentHistory(v,duration){
+  if(!v.enabled)return 'Start the console with -Monitor to check incident history.'
+  if(v.status!=='Live')return 'Monitor '+v.status+'. Current health and incident history could not be confirmed.'
+  const healthy=v.workloads.filter(w=>w.state==='Healthy').length
+  const health=v.workloads.length?healthy+' of '+v.workloads.length+' deployments healthy.':'No deployments visible.'
+  const lines=[health+' '+v.active+' open incident'+(v.active===1?'':'s')+'.']
+  const records=[...v.incidents].sort((a,b)=>b.opened-a.opened||b.id-a.id)
+  if(!records.length)return lines[0]+' No incident records visible. Monitoring gaps are possible.'
+  const recovered=records.filter(e=>e.recovered!=null).length
+  lines.push('History · '+records.length+' visible, '+recovered+' recovered.')
+  for(const e of records.slice(0,3)){
+    const outcome=e.recovered==null?'still open':'recovered in '+duration(e.recovered-e.opened)
+    lines.push('#'+e.id+' '+e.name+' · '+e.reason+' · '+outcome+'.')
+  }
+  if(records.length>=50)lines.push('Limited to 50 records, open cases first.')
+  return lines.join('\n')
+}
+
 // Monitor history is bounded. Matching a symptom is not proof of a common cause.
 export function related(view,incident){
   const signature=e=>e.reason.startsWith('Restart spike · ')?'Restart spike':e.reason.split(' · ').at(-1)

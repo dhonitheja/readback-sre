@@ -55,3 +55,28 @@ test('caps inspection reads across deployments',async()=>{
   assert.match(await run(),/first 3/)
   assert.equal(calls.length,6)
 })
+
+import {incidentHistory} from './triage.mjs'
+test('history questions include disfluent speech without changing open or investigation commands',()=>{
+  for(const q of ['Check whether UH investigation failures has occurred.',
+    'Have any failures occurred?', 'Show me the incident history', 'Did anything fail?',
+    'Were there any recent incidents?', 'Check if there have been any failures'])
+    assert.equal(parse(q)?.action,'past',q)
+  assert.equal(parse('show open incidents').action,'incidents')
+  assert.equal(parse('investigate failures').action,'triage')
+  assert.equal(parse('do not check whether failures occurred'),null)
+  assert.equal(parse('check if failures occurred and delete pods'),null)
+})
+test('healthy now and recovered earlier are separate observations',()=>{
+  const {v}=fixture()
+  v.active=0
+  v.workloads[0].state='Healthy'
+  v.incidents[0].recovered=379
+  const reply=incidentHistory(v,s=>s+'s')
+  assert.match(reply,/1 of 1 deployments healthy. 0 open incidents/)
+  assert.match(reply,/failure-demo .*recovered in 376s/)
+  v.incidents=[]
+  assert.match(incidentHistory(v),/Monitoring gaps/)
+  v.status='Stale'
+  assert.match(incidentHistory(v),/could not be confirmed/)
+})

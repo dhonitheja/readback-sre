@@ -1,4 +1,5 @@
 export const labels={
+  past:'Check deployment health and incident history',
   triage:'Investigate failures and check previous log indicators',similar:'Find similar incidents',
   health:'Check deployment health',incidents:'Show open incidents',metrics7:'Show seven-day recovery metrics',
   metrics30:'Show thirty-day recovery metrics',inspect:'Inspect pod',logs:'Check previous logs',
@@ -43,6 +44,15 @@ export function parse(text){
   const q=normalize(text)
   if(/ (?:or|and then) /.test(q))return null
   if(/^(?:review|open) (?:the )?(?:latest|last) incident$/.test(q))return {action:'review'}
+  // Separate past events from open incidents and active investigation requests.
+  const question=q.replace(/^(?:check|see|tell me|find out) (?:if |whether )?/,'')
+  const past=question.replace(/^(?:have |has |did |were there |have there been |has there been |there (?:were|have been|has been) )/,'')
+    .replace(/^(?:any |an |a )?(?:recent )?(?:investigation |deployment |pod )?/,'')
+  if(/^(?:failures?|incidents?)(?: (?:has |have )?(?:occurred|occur|happened|happen|been recorded))?(?: recently)?$/.test(past)
+    &&(question!==past||/occur|happen|recorded|recently/.test(past)))
+    return {action:'past'}
+  if(/^(?:(?:show|list|open)(?: me)? (?:the )?)?(?:incident history|(?:past|recent|previous) (?:failures|incidents))$/.test(q)
+    ||/^(?:has|did) anything (?:fail|failed)(?: recently)?$/.test(question))return {action:'past'}
   const similar=q.match(/^(?:find|show|search for|look for) (?:me )?(?:similar incidents|incidents similar to (?:the )?latest incident)(?: (?:to |for )?incident #?([1-9][0-9]{0,14}|one|two|three|four|five))?$/)
   if(similar)return similar[1]?{action:'similar',id:Number(similar[1])||["","one","two","three","four","five"].indexOf(similar[1])}:{action:'similar'}
   const rules=[

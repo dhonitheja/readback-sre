@@ -10,6 +10,7 @@ Open **Ask Readback** in the bottom right of the signed-in console. Use the norm
 
 | Say or type | Result |
 | --- | --- |
+| Have any failures occurred? | Show current health and the three newest incidents among the 50 visible records, including recovered cases |
 | What is failing? | Read the monitor's current deployment states and incident count |
 | Show open incidents | Filter incident history and summarize the first five open cases |
 | Review incident one | Open incident 1. Close the detail dialog to resume commands |

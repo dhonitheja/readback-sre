@@ -11,7 +11,7 @@ function Monitor({view}){
     function navigate({detail}){
       if(detail.id)select(detail.id)
       if(detail.filter)set(detail.filter)
-      const anchor=detail.days?'.monitorMetrics':detail.filter==='Open'?'.observer .scroll':'.observer'
+      const anchor=detail.days?'.monitorMetrics':(detail.history||detail.filter==='Open')?'.observer .scroll':'.observer'
       document.querySelector(anchor)?.scrollIntoView({block:'center'})
     }
     window.addEventListener('readback-view',navigate)

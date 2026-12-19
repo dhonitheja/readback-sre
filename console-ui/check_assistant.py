@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
             page.route("**/*",route)
             if width==1440:
                 page.add_init_script("""window.spoken=[]
-                window.phrases=['Try uh, try to inspect failure. Uh demo or review.', 'one', 'Feeling, uh, like show me the open incidents.']
+                window.phrases=['Try uh, try to inspect failure. Uh demo or review.', 'one', 'Feeling, uh, like show me the open incidents.', 'Check whether UH investigation failures has occurred.']
                 Object.defineProperty(window, 'speechSynthesis', {value:{
                   cancel(){},speak(reply){window.spoken.push(reply.text)}
                 }})
@@ -105,6 +105,13 @@ with tempfile.TemporaryDirectory() as root,sync_playwright() as p:
             expect(page.locator("#report")).to_have_value("Keep my investigation draft.")
             ask("find similar incidents")
             expect(page.locator(".answered").last).to_contain_text("No earlier matching trigger")
+            post.assert_not_called()
+            if width==1440:
+                page.click(".askVoice button")
+            else:
+                ask("Have any failures occurred?")
+            expect(page.locator(".answered").last).to_contain_text("History · 1 visible")
+            expect(page.get_by_label("Filter monitor incidents")).to_have_value("All")
             post.assert_not_called()
             ask("show metrics")
             expect(page.locator(".answered").last).to_contain_text("1 incident opened")

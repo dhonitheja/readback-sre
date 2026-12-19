@@ -10,11 +10,11 @@ from ai_incident_reports import draft_text, reports
 from paired_mcp import post
 from strict_json import loads
 
-ACTIONS = ("triage", "similar", "health", "incidents", "metrics7", "metrics30", "inspect", "logs",
+ACTIONS = ("past", "triage", "similar", "health", "incidents", "metrics7", "metrics30", "inspect", "logs",
            "audit", "report", "overview", "investigation", "claim", "connection")
 PROMPT = """Translate the operator request into a JSON array of up to four read-only steps.
 Each object has only an action string, one of %s. Use health for deployment status,
-incidents for open cases, metrics7 or metrics30 for recovery statistics, audit for audit history.
+past for whether failures occurred or for incident history, incidents for open cases, metrics7 or metrics30 for recovery statistics, audit for audit history.
 overview, investigation, report, claim and connection navigate. inspect reads a pod.
 Use triage alone to investigate current failures across deployments, including previous log
 indicators. Use similar alone to find earlier triggers like the latest incident.
